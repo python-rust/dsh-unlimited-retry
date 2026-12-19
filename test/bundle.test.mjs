@@ -171,22 +171,29 @@ test("the manifest declares the DSH range the host enforces", async () => {
   assert.equal(typeof range, "string", "engines.dsh is what the host's compatibility preflight reads");
 
   const semver = (await import("node:module")).createRequire(import.meta.url)("semver");
-  // The tested runtime, and its prerelease form, must both satisfy the range.
-  // A lower bound without `-0` silently excludes every prerelease build.
-  for (const runtime of ["0.2.3", "0.2.3-alpha.1"]) {
+  // This fork targets the DSH 0.3 prereleases; the declared lower bound and the
+  // runtime this copy is verified against must both satisfy the range.
+  for (const runtime of ["0.3.0-rc.1", "0.3.0-rc.4", "0.3.0", "0.3.1"]) {
     assert.ok(
       semver.satisfies(runtime, range, { includePrerelease: true }),
       `${runtime} must satisfy engines.dsh ${range}`,
     );
   }
-  // 4.0.0 targets the 0.2.3 projection-handle and Session-format contracts; the
-  // earlier releases must not be claimed as compatible.
+  // The 0.3 fork must not claim the 0.2.x contracts it replaced.
   assert.ok(
-    !semver.satisfies("0.2.2-rc.5", range, { includePrerelease: true }),
-    "0.2.2 must be outside engines.dsh after the chain-correctness rewrite",
+    !semver.satisfies("0.2.3", range, { includePrerelease: true }),
+    "0.2.3 must be outside engines.dsh in the 0.3 fork",
   );
   // A future major must not be silently claimed.
-  assert.ok(!semver.satisfies("0.3.0", range, { includePrerelease: true }));
+  assert.ok(!semver.satisfies("0.4.0-rc.1", range, { includePrerelease: true }));
+});
+
+test("PLUGIN_VERSION matches the manifest version", async () => {
+  const manifest = JSON.parse(await read("package.json"));
+  const source = await read("index.js");
+  const match = source.match(/const PLUGIN_VERSION = "([^"]+)";/);
+  assert.ok(match, "index.js must declare PLUGIN_VERSION");
+  assert.equal(match[1], manifest.version, "the host half must report the manifest version");
 });
 
 test("the DSH badge states the same range engines.dsh declares", async () => {

@@ -6,7 +6,7 @@
 [![npm](https://img.shields.io/npm/v/dsh-unlimited-retry.svg)](https://www.npmjs.com/package/dsh-unlimited-retry)
 [![license](https://img.shields.io/github/license/xalor888/dsh-unlimited-retry.svg)](LICENSE)
 [![node](https://img.shields.io/node/v/dsh-unlimited-retry.svg)](package.json)
-[![dsh](https://img.shields.io/badge/dsh-%3E%3D0.2.3--0%20%3C0.3.0--0-8a2be2.svg)](#compatibility)
+[![dsh](https://img.shields.io/badge/dsh-%5E0.3.0--rc.1-8a2be2.svg)](#compatibility)
 
 Unbounded model-request retry for the DeepSeek Harness agent loop, with a live
 Settings panel.
@@ -398,21 +398,22 @@ curl -s http://127.0.0.1:3080/unlimited-retry/stats | head -c 400
 | Requirement | Value |
 |---|---|
 | Node.js | **>= 20** |
-| DSH | **>= 0.2.3-0 < 0.3.0-0** (`engines.dsh`, enforced by the host's compatibility preflight). Verified against 0.2.3-alpha.1 and 0.2.3-alpha.2 |
+| DSH | **^0.3.0-rc.1** (`engines.dsh`, enforced by the host's compatibility preflight). Verified against 0.3.0-rc.4 |
 | Ships `dsh-agent-loop`, `dsh-llm-retry` and `dsh-session-projection` | Yes — the retry listener hangs off that event, and the chain reader is that projection |
-| Older DSH | 3.x remains installable for 0.2.0–0.2.2; 4.0.0 deliberately does not claim them |
+| Older DSH | This fork targets DSH 0.3 prereleases; upstream 3.x remains available for 0.2.0–0.2.2 |
 
-`register()` on 0.2.3 delivers a retention handle asynchronously. The plugin
-awaits that handle before deciding whether a retry event may be written, then
-reads `handle.stateOf(session)`. The deprecated
+The Harness 0.3 session-projection registry delivers a retention handle
+asynchronously. The plugin awaits that handle before deciding whether a retry
+event may be written, then reads `handle.stateOf(session)`. The deprecated
 `ctx.sessionProjections.stateOf(session, key)` is never called.
 
-The `-0` lower bound in `engines.dsh` is deliberate: the host matches with
-`includePrerelease: true`, and only a boundary carrying a prerelease tag admits a
-prerelease runtime such as `0.2.3-alpha.1`. A plain `>=0.2.3` would silently
+This local fork narrows `engines.dsh` to `^0.3.0-rc.1` to match the DSH 0.3 API
+surface it is maintained against. The host matches with `includePrerelease:
+true`, so the prerelease lower bound admits `0.3.0-rc.1` and later 0.3
+prereleases, including the verified `0.3.0-rc.4`; a plain `>=0.3.0` would
 exclude every prerelease build.
 - `AbortSignal.any` is used when present; a controller-based fallback covers runtimes without it.
-- A 1.x `config` still mounts: `retryAllCodes` is ignored and `terminalCodes` is read as `excludeCodes`, each with a one-line warning naming the replacement.
+- A 1.x `config` still mounts: `terminalCodes` is read as `excludeCodes` with a one-line warning naming the replacement. `retryAllCodes` is a live 4.x setting and is not ignored or reported as removed.
 - `recordSessionEvents: true` needs a registered `sessionProjections` service. Without one the retries still apply, but the durable events are skipped rather than guessed.
 - The Web panel additionally needs `configEditor` and the `settings.section` slot. Without them the policy still applies; the page is simply absent or read-only.
 

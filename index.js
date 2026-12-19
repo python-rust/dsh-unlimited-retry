@@ -48,7 +48,7 @@
 /** Cordis function-plugin name; also the Loader row id used by the patch. */
 export const name = "unlimited-retry";
 
-const PLUGIN_VERSION = "4.0.1";
+const PLUGIN_VERSION = "4.0.2";
 const STATS_PATH = "/unlimited-retry/stats";
 const CONFIG_PATH = "/unlimited-retry/config";
 const RESET_PATH = "/unlimited-retry/reset";
@@ -335,9 +335,8 @@ const KNOWN_KEYS = Object.freeze([
   "markerFile",
 ]);
 
-/** Keys retired by 2.0.0, accepted and reported so a stale patch still mounts. */
+/** Keys retired by 2.0.0 that are still accepted as compatibility aliases. */
 const RETIRED_KEYS = Object.freeze({
-  retryAllCodes: "retryAllCodes was removed in 2.0.0: every code is retried unless it is listed in excludeCodes",
   terminalCodes: "terminalCodes was renamed to excludeCodes in 2.0.0",
 });
 

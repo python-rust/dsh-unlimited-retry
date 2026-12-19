@@ -26,7 +26,7 @@ function fakeContext(options = {}) {
 
   function base() {
     return {
-      logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
+      logger: options.logger ?? { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
       fiber: options.fiber ?? { entry: { options: { id: "unlimited-retry" } } },
       ...serviceProps(),
       on(event, listener) {
@@ -331,10 +331,28 @@ test("a new step restarts the ladder instead of continuing at the ceiling", asyn
   await fake.dispose();
 });
 
-test("legacy retryAllCodes/terminalCodes still mount and are accepted", async () => {
-  const fake = fakeContext();
-  // A 1.x patch must not break on 2.0.0.
+test("retryAllCodes stays live and legacy terminalCodes still mounts as excludeCodes", async () => {
+  const warnings = [];
+  const fake = fakeContext({
+    logger: {
+      info: () => {},
+      warn: (message) => warnings.push(String(message)),
+      error: () => {},
+      debug: () => {},
+    },
+  });
+  // retryAllCodes is a live 4.x setting; a 1.x patch using terminalCodes must
+  // still mount, with only the genuine alias reported as retired.
   plugin.apply(fake.ctx, { retryAllCodes: true, terminalCodes: ["AUTH"], initialDelayMs: 1, maxDelayMs: 2 });
+
+  assert.ok(
+    warnings.some((line) => line.includes("terminalCodes was renamed to excludeCodes")),
+    "terminalCodes is reported as a 1.x alias",
+  );
+  assert.ok(
+    !warnings.some((line) => line.includes("retryAllCodes was removed")),
+    "retryAllCodes must not be reported as a removed 2.0.0 key",
+  );
 
   const action = await fake.fire("agent/request-error", failurePayload("AUTH"), async () => undefined);
   assert.equal(action, undefined, "terminalCodes is honoured as excludeCodes");

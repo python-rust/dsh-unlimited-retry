@@ -6,7 +6,7 @@
 [![npm](https://img.shields.io/npm/v/dsh-unlimited-retry.svg)](https://www.npmjs.com/package/dsh-unlimited-retry)
 [![license](https://img.shields.io/github/license/xalor888/dsh-unlimited-retry.svg)](LICENSE)
 [![node](https://img.shields.io/node/v/dsh-unlimited-retry.svg)](package.json)
-[![dsh](https://img.shields.io/badge/dsh-%3E%3D0.2.3--0%20%3C0.3.0--0-8a2be2.svg)](#兼容性)
+[![dsh](https://img.shields.io/badge/dsh-%5E0.3.0--rc.1-8a2be2.svg)](#兼容性)
 
 DeepSeek Harness（DSH）的**无限模型请求重试**插件，附带一个实时设置面板。
 
@@ -303,15 +303,15 @@ curl -s http://127.0.0.1:3080/unlimited-retry/stats | head -c 400
 | 依赖 | 要求 |
 |---|---|
 | Node.js | **>= 20** |
-| DSH | **>= 0.2.3-0 < 0.3.0-0**（`package.json` 的 `engines.dsh`，由宿主的兼容性预检强制执行）。已在 0.2.3-alpha.1 与 0.2.3-alpha.2 上验证 |
+| DSH | **^0.3.0-rc.1**（`package.json` 的 `engines.dsh`，由宿主的兼容性预检强制执行）。已在 0.3.0-rc.4 上验证 |
 | 带 `dsh-agent-loop`、`dsh-llm-retry` 与 `dsh-session-projection` | 是（重试监听器挂在那条事件上，链读取走该投影） |
-| 更早的 DSH | 0.2.0–0.2.2 仍可安装 3.x；4.0.0 刻意不声明兼容它们 |
+| 更早的 DSH | 本 fork 只声明 DSH 0.3 预发布；上游 3.x 仍可用于 0.2.0–0.2.2 |
 
-0.2.3 的 `register()` 异步交付一个保留句柄。插件先等句柄到位，再决定能否写重试事件，然后通过 `handle.stateOf(session)` 读取；已弃用的 `ctx.sessionProjections.stateOf(session, key)` 完全不再调用。
+Harness 0.3 的 session projection 注册表异步交付保留句柄。插件先等句柄到位，再决定能否写重试事件，然后通过 `handle.stateOf(session)` 读取；已弃用的 `ctx.sessionProjections.stateOf(session, key)` 完全不再调用。
 
-`engines.dsh` 的 `-0` 下界是刻意的：宿主的预检用 `includePrerelease: true` 匹配，而只有带预发布标签的边界才能放行 `0.2.3-alpha.1` 这样的预发布运行时。写成 `>=0.2.3` 会把所有预发布版本静默排除。
+本 fork 把 `engines.dsh` 收窄为 `^0.3.0-rc.1`，以匹配它所维护的 DSH 0.3 API 范围。宿主的预检使用 `includePrerelease: true` 匹配，因此这个预发布下界可放行 `0.3.0-rc.1` 及之后的 0.3 预发布版本（包括已在本机验证的 `0.3.0-rc.4`）；写成 `>=0.3.0` 会把它们都排除。
 - 有 `AbortSignal.any` 就用它，没有则用 controller 方案等价实现。
-- 1.x 的 `config` 仍可挂载：`retryAllCodes` 被忽略（除非显式排除，否则每个码都会重试），`terminalCodes` 按 `excludeCodes` 读取，两者各打一条替代提示。
+- 1.x 的 `config` 仍可挂载：`terminalCodes` 按 `excludeCodes` 读取并打印一条替代提示；`retryAllCodes` 是 4.x 中仍然生效的设置，不再被忽略或误报为已移除。
 - `recordSessionEvents: true` 需要已注册的 `sessionProjections` 服务；没有它时重试照常生效，但重试事件会被跳过而不是靠猜写进日志。
 - Web 面板另需 `configEditor` 与 `settings.section` 槽位；缺这些时策略照常生效，页面只是不存在或只读。
 
