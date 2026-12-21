@@ -4,16 +4,19 @@ Cloned from https://github.com/xalor888/dsh-unlimited-retry (v4.0.1) and maintai
 
 ## What changed
 
-- `package.json`: version `4.0.2`; `engines.dsh` `>=0.2.3-0 <0.3.0-0` → `^0.3.0-rc.1`. The old range excludes
+- `package.json`: version `5.0.0`; `engines.dsh` `>=0.2.3-0 <0.3.0-0` → `^0.3.0-rc.1`. The old range excludes
   every 0.3 prerelease, so the bundle was skipped while the profile composed.
-- `index.js`: `PLUGIN_VERSION` aligned to `4.0.2`; removed the stale `retryAllCodes` entry from
-  `RETIRED_KEYS`. `retryAllCodes` is a live 4.x setting and must not emit the 2.0.0 "removed"
-  warning; `terminalCodes` remains a supported 1.x alias for `excludeCodes`.
-- `README.md`, `README.zh.md`, `package-lock.json`: compatibility table, DSH badge, lockfile
-  version and engines metadata follow the fork.
-- Source: no change to the retry decision path. The surfaces it uses all still exist in 0.3: the
-  `agent/request-error` waterfall (payload still carries `provider`, `failure`, `retryPolicy`),
-  `session/event`, `sessionProjections`, `webServer.register`, and the `settings` service.
+- `index.js`: `PLUGIN_VERSION` aligned to `5.0.0`. The retry decision path is unconditional:
+  every failure that reaches the listener retries except `ABORTED` (and an already-aborted
+  signal). The code allow-list, message classifier and exclusion list were removed;
+  `retryCodes`, `retryAllCodes`, `classifyTransientFailures`, `excludeCodes` and `terminalCodes`
+  mount from old configs with a removal warning and are rejected by the panel config route.
+- `client.js`, `cordis.patch.yml`, `locale/*.json`, `README.md`, `README.zh.md`,
+  `package-lock.json`: remove the scope controls and document version 5.0.0; DSH 0.3
+  compatibility metadata follows the fork.
+- Source compatibility: the surfaces it uses all still exist in 0.3: the `agent/request-error`
+  waterfall (payload still carries `provider`, `failure`, `retryPolicy`), `session/event`,
+  `sessionProjections`, `webServer.register`, and the `settings` service.
 
 ## Verifying it mounted
 

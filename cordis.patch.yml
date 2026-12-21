@@ -6,22 +6,17 @@
 #
 # Defaults are deliberate:
 #   autoRetry: true          — the plugin's entire reason to exist
-#   classifyTransientFailures: true
-#               — judge an unfamiliar code by its message (rate limit, timeout,
-#                 invalid argument). Without this, a provider that namespaces its
-#                 errors ('InferHub.ModelArts.81001.429') is never retried at all.
-#   retryCodes: the five the Harness itself retries (EMPTY_RESPONSE, RATE_LIMIT,
-#               SERVER, TIMEOUT, TRANSPORT). Anything else is the upstream
-#               layer's judgement that re-sending will not help: a code nobody
-#               classified is how 2.x retried the same dead request forever.
-#   retryAllCodes: false     — set true to retry everything except exclusions
+#   no failure-code allow-list or message classifier: every failed request is
+#               retried, whatever its code or message. Only a cancellation
+#               (ABORTED / an already-aborted signal) is left to the loop.
 #   maxAttempts: null        — no per-step attempt limit
 #   maxRetriesPerTurn: 40    — hard stop, so a fault that survives every step
 #                              cannot keep a turn alive indefinitely
 #   maxDelayMs: 60000        — ceiling for any single wait
 #
-# If you want a wider or narrower policy, change retryCodes (or retryAllCodes),
-# and use excludeCodes for codes that must stay terminal either way.
+# If you want to bound the spend, set maxAttempts and/or maxRetriesPerTurn.
+# Earlier versions' retryCodes / retryAllCodes / classifyTransientFailures /
+# excludeCodes / terminalCodes keys are ignored with a removal warning.
 
 - insert:
     - id: unlimited-retry
@@ -33,16 +28,7 @@
         maxDelayMs: 60000
         jitterRatio: 0.2
         retryWithoutProviderPolicy: true
-        classifyTransientFailures: true
-        retryCodes:
-          - EMPTY_RESPONSE
-          - RATE_LIMIT
-          - SERVER
-          - TIMEOUT
-          - TRANSPORT
-        retryAllCodes: false
         maxRetriesPerTurn: 40
-        excludeCodes: []
         recordSessionEvents: true
         log: true
         # Opt-in mount probe: set to an absolute path to write one JSON line on

@@ -74,8 +74,7 @@ budget lives on each provider adapter's `retryPolicy`. Its default
 `mode: "normal"` gives up after `maxRetries` (5 in this build) and then
 delegates, so the step fails, the turn closes with an error, and the run ends.
 `mode: "always"` retries every failure on one provider route under its own delay
-ceiling, but it is still per provider: it cannot judge an unfamiliar code across
-routes and holds no turn-wide budget.
+ceiling, but it is still per provider and holds no turn-wide budget.
 
 This plugin adds a layer *behind* all of them. `agent/request-error` is a
 waterfall event and Cordis runs listeners outermost-first, so the
@@ -118,7 +117,8 @@ the shipped contracts, not assumed:
 
 ### Retry behaviour
 
-- 🔁 **Unbounded where that is honest**: no per-step attempt limit for codes that can recover, and a hard per-turn ceiling so a permanent fault cannot hold a turn open
+- 🔁 **Every failure is retried**: no code allow-list, no message classifier and no exclusion list — `PI_AI_ERROR`, namespaced gateway codes, `invalid argument` and context overflow all retry; only a cancellation is left to the loop
+- 🔁 **Unbounded where that is honest**: no per-step attempt limit unless you set one, and a hard per-turn ceiling so a fault that survives every step cannot hold a turn open
 - ⏱️ **Exponential backoff with jitter**: starts at `initialDelayMs`, doubles, capped at `maxDelayMs`, with per-delay randomization so synchronized storms cannot form
 - 🚧 **The ceiling is a hard constraint**: `maxDelayMs` wins any conflict. Ask for 10 ms and you get 10 ms — it is never silently raised because `initialDelayMs` was larger
 - 🛑 **A cancellation is never retried**: `ABORTED` is terminal at any configuration (see below)
@@ -169,11 +169,10 @@ next time the session is opened.
 - 📊 **Live status**: a pill shows whether the host half answers
 - 🔢 **Counters**: total retries, waits in flight, sessions retrying, last retry, uptime
 - 🪜 **Effective ladder**: what happens on each attempt, with an honest `No limit` instead of a fabricated cap
-- 📈 **Breakdown**: retries per failure code and per provider, plus the failures declined because their code is terminal
+- 📈 **Breakdown**: retries per failure code and per provider, plus the failures declined
 - 🕒 **Recent retries**: attempt, code, provider, delay, and when, with relative times
 - ⚙️ **Policy editor**: switches and numbers write straight back to the profile patch layer through the Harness `configEditor`, surviving a restart and hot-reloading the host half
 - 🗂️ **Also on the Plugins page**: on DSH 0.2.3 the host declares its own settings page, so the same panel is offered on this bundle's row in Plugins without a second copy
-- 🏷️ **Terminal codes**: add one at a time (with suggestions from the real Harness vocabulary), or apply the recommended set in one click
 - 🧹 **Reset counters**: behind an explicit confirmation
 - 🎨 **Theme-driven**: only `--dsw-alias-*` tokens, so light/dark and future rethemes follow automatically
 - ♿ **Accessible**: switches are real `role="switch"` controls with `aria-checked`; no DOM outside the component tree
@@ -186,10 +185,10 @@ down. `dsh-llm` produces an `aborted` finish when
 `signal.aborted || code === "ABORTED"`, which means an `ABORTED` failure can
 arrive while the loop's own signal is still live.
 
-Retrying it would re-run work you just cancelled, so the guard runs **before**
-`excludeCodes` and clearing that list does not re-enable it. Code matching is
-case-insensitive and whitespace-trimmed on both sides, so `Aborted`, `ABORTED`
-and ` aborted ` are the same code.
+Retrying it would re-run work you just cancelled, so the guard is unconditional:
+no configuration re-enables it. Code matching is case-insensitive and
+whitespace-trimmed on both sides, so `Aborted`, `ABORTED` and ` aborted ` are the
+same code.
 
 The panel states this rule explicitly, so it never looks like a setting was
 silently ignored.
@@ -203,57 +202,38 @@ initialDelayMs: 1000
 maxDelayMs: 60000
 jitterRatio: 0.2
 retryWithoutProviderPolicy: true
-retryCodes:              # the set the Harness itself retries
-  - EMPTY_RESPONSE
-  - RATE_LIMIT
-  - SERVER
-  - TIMEOUT
-  - TRANSPORT
-retryAllCodes: false     # true = retry everything that is not excluded
 maxRetriesPerTurn: 40    # hard stop across all steps of one turn
-excludeCodes: []
 recordSessionEvents: true
 log: true
 markerFile: null
 ```
 
-**Only the codes the Harness itself declares retryable are retried.** That list is
-copied from `dsh-llm`'s own `DEFAULT_RETRYABLE_CODES` rather than invented here:
-it is the judgement of the layer that knows what each failure means. Everything
-else — auth, quota, billing, context overflow, and **any code no adapter
-classified** — is handed straight back to the loop.
+**Every failure that reaches this plugin is retried, without exception or
+classification.** There is no code allow-list, no message classifier and no
+exclusion list: a provider that namespaces its errors (`PI_AI_ERROR`, a gateway
+code such as `InferHub.ModelArts.81001.429`), an `Invalid Argument` 400 and a
+context overflow are all retried. The only refusal is a cancellation (`ABORTED`
+or an already-aborted signal), because retrying it would resurrect work the user
+stopped.
 
-Version 2.x defaulted to the opposite, and it was wrong in a specific and
-expensive way: an adapter that cannot classify a stream error reports an opaque
-code (`dsh-llm-pi-ai` calls it `PI_AI_ERROR`) that also covers its explicitly
-non-retryable states, so 2.x retried a permanent fault with no ceiling while the
-turn never ended. A code nobody recognised is not evidence that a retry helps.
-
-Two more bounds:
+Two bounds remain so a fault that survives every step cannot hold a turn open
+forever:
 
 1. **`maxRetriesPerTurn`** (default 40) is a hard stop across all steps of a turn.
    The step ladder restarts every step, so without it a fault that survives each
    step would begin again at attempt 1 forever.
-2. **`maxAttempts`** caps per step, exactly as before.
+2. **`maxAttempts`** caps per step; the default is `null` (no per-step limit).
 
-Ways to adjust the scope:
+Ways to bound the spend:
 
 1. **Set `maxAttempts`** to a positive integer — this plugin then stops after
    that many tries per step and delegates, exactly as if it were not installed.
-2. **Widen the scope** with `retryAllCodes: true`, or add a specific code to
-   `retryCodes`. Then narrow it with `excludeCodes`, which always wins.
-3. **List codes in `excludeCodes`.** The panel has a one-click *Use recommended
-   set* action for the codes where a retry re-sends a request that fails
-   identically:
+2. **Lower `maxRetriesPerTurn`** to cap the whole turn.
+3. **Set `autoRetry: false`** to leave every failure to the loop.
 
-   `AUTH`, `UNAUTHORIZED`, `FORBIDDEN`, `BILLING`, `QUOTA`, `ACCOUNT_QUOTA`,
-   `MISSING_CREDENTIAL`, `INVALID_CREDENTIAL`, `MODEL_NOT_FOUND`, `NO_ADAPTER`,
-   `CONTEXT_WINDOW_EXCEEDED`, `CONTEXT_OVERFLOW`, `CONTEXT_LENGTH`,
-   `INVALID_REQUEST`
-
-   > `IMAGE_OFFLOAD_REQUIRED` is **deliberately absent**: `dsh-compaction-image-offload`
-   > recovers it by shrinking the request and registers ahead of this plugin. If
-   > it declines, retrying is the correct next move.
+Earlier versions' `retryCodes`, `retryAllCodes`, `classifyTransientFailures`,
+`excludeCodes` and `terminalCodes` keys still mount from an old profile config
+but are ignored with a removal warning; the panel config route rejects them.
 
 A cleared numeric field **falls back to its default** rather than being read as
 zero — `Number(null)` is `0`, which for a delay is a busy loop and for jitter is
@@ -342,10 +322,7 @@ The plugin also exports a `Config` schema, so its fields appear in
 | `maxDelayMs` | number | `60000` | **Single-delay ceiling; wins any conflict** |
 | `jitterRatio` | number | `0.2` | Randomization per delay (0–1) |
 | `retryWithoutProviderPolicy` | boolean | `true` | Also retry when the adapter published no policy |
-| `retryCodes` | string[] | the five retryable Harness codes | Codes this plugin retries; anything else is left to the loop |
-| `retryAllCodes` | boolean | `false` | Retry every code that is not a cancellation or an exclusion |
 | `maxRetriesPerTurn` | number \| null | `40` | Hard stop across all steps of one turn; `null` = no turn ceiling |
-| `excludeCodes` | string[] | `[]` | Always-terminal codes (case/whitespace-insensitive); wins over `retryCodes` |
 | `recordSessionEvents` | boolean | `true` | Append `llm/retry` / `llm/retry-started` |
 | `log` | boolean | `true` | Write retry decisions to the DSH log |
 | `markerFile` | string \| null | `null` | Optional mount-probe path (diagnostics) |
@@ -376,10 +353,11 @@ no routes at all.
 npm test        # or node --test test/
 ```
 
-Covers the retry decision path (delegation, exclusion, attempt limits, provider
-delays, abort, dispose, per-step reset, legacy 1.x config keys), every endpoint
-(status codes, `HEAD`, admission, body validation, unknown keys, the preset,
-reset confirmation, a failing editor), the client bundle (registration, i18n
+Covers the retry decision path (delegation, unconditional retry of every
+failure, attempt limits, provider delays, abort, dispose, per-step reset,
+removed config keys), every endpoint (status codes, `HEAD`, admission, body
+validation, unknown and removed keys, reset confirmation, a failing editor), the
+client bundle (registration, i18n
 parity and placeholder parity, rendering, error/empty/read-only states,
 token-only styling), the package shape (manifest, patch completeness, icon,
 license), and **integration tests against the real projection service and the
@@ -413,38 +391,23 @@ true`, so the prerelease lower bound admits `0.3.0-rc.1` and later 0.3
 prereleases, including the verified `0.3.0-rc.4`; a plain `>=0.3.0` would
 exclude every prerelease build.
 - `AbortSignal.any` is used when present; a controller-based fallback covers runtimes without it.
-- A 1.x `config` still mounts: `terminalCodes` is read as `excludeCodes` with a one-line warning naming the replacement. `retryAllCodes` is a live 4.x setting and is not ignored or reported as removed.
+- An old `config` still mounts: `terminalCodes`, `excludeCodes`, `retryCodes`, `retryAllCodes` and `classifyTransientFailures` are ignored with a one-line warning naming the removed key.
 - `recordSessionEvents: true` needs a registered `sessionProjections` service. Without one the retries still apply, but the durable events are skipped rather than guessed.
 - The Web panel additionally needs `configEditor` and the `settings.section` slot. Without them the policy still applies; the page is simply absent or read-only.
 
-### How an unfamiliar code is judged
+### Retry scope: no classification
 
-Codes are not the only evidence. When a failure's code is not one this plugin
-recognises, it reads the message, because a provider that namespaces its own
-errors — `InferHub.ModelArts.81001.400` is one observed shape — can never match a
-Harness literal, and a policy built only from literals therefore degrades to
-"retry nothing" for exactly the providers most likely to be flaky.
+The plugin does not inspect `failure.code` or `failure.message` to decide whether
+to retry. `PI_AI_ERROR` (pi-ai's catch-all, including the observed
+`upstream_error: Upstream request failed` shape), a namespaced gateway code such
+as `InferHub.ModelArts.81001.400`, an `Invalid Argument` 400 and a context
+overflow are all retried alike. Only `ABORTED` (or an already-aborted signal) is
+declined, and every decline still lands in the panel's *Left to the loop* table.
 
-| Evidence in the message | Verdict |
-|---|---|
-| `rate limit`, `concurrency limit`, `too many requests`, `timeout`, `connection reset`, `socket hang up`, `502/503/504` | **retry** |
-| `invalid argument`, `invalid request`, `unsupported`, `context length`, `payload too large`, `unauthorized`, `quota`, `billing` | **terminal** |
-| HTTP 400 except 408/409/425/429, and any other 4xx | **terminal** |
-| HTTP 429, 408, 409, 425, and any 5xx | **retry** |
-| nothing recognisable | **terminal**, and listed in the panel |
-
-Transient evidence is checked before permanent evidence on purpose: a gateway can
-wrap a recoverable condition in a 4xx (the local `tier_limit_exceeded ... concurrency
-limit exceeded` failure arrived as a generic upstream error), and wrongly declining
-a transient failure strands a working turn, while wrongly retrying a permanent one is
-bounded by the turn ceiling.
-
-Turn this off with `classifyTransientFailures: false` to restore literal-only
-matching.
-
-**Nothing here is silent.** Every refusal lands in a *Left to the loop* table in the
-panel with its code, its reason, and its original message, plus a one-click
-*Retry this code too* button that adds it to `retryCodes`.
+The old `retryCodes` / `retryAllCodes` / `classifyTransientFailures` /
+`excludeCodes` / `terminalCodes` settings no longer have any effect. They mount
+with a removal warning when present in an old profile config, and the panel
+config route rejects them as unknown keys.
 
 ## What this plugin does not touch: tool calls and MCP calls
 
@@ -466,8 +429,21 @@ model or to the tool, not to this plugin:
 - a **model** that keeps choosing a failing tool is what `dsh-repeat-tool-reminder`
   exists for;
 - an **MCP server** that returns errors will keep returning them until it is fixed;
-- this plugin only decides whether to re-send the *request*, and since 3.0.0 it only
-  does so for codes that can plausibly recover.
+- this plugin only decides whether to re-send the *request*, and it retries every
+  failure except a cancellation.
+
+### 5.0.0
+
+**Breaking: the retry scope is unconditional again.** Every failure that reaches
+the listener is retried; there is no code allow-list, message classifier or
+exclusion list. `ABORTED` (a cancellation) remains the only refusal.
+
+- `retryCodes`, `retryAllCodes`, `classifyTransientFailures`, `excludeCodes` and
+  `terminalCodes` are removed from the config schema, panel and read model. Old
+  profile configs still mount with a removal warning; the panel config route
+  rejects them.
+- The `PI_AI_ERROR` / `upstream request failed` failure that used to be declined
+  as `unknown-code` now retries like every other failure.
 
 ### 4.0.1
 

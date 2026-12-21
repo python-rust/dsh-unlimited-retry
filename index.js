@@ -25,11 +25,11 @@
  *
  * Deliberate defaults
  * -------------------
- * Only the failure codes the Harness itself declares retryable are retried by
- * default (`EMPTY_RESPONSE`, `RATE_LIMIT`, `SERVER`, `TIMEOUT`, `TRANSPORT`).
- * An unfamiliar code is judged by its message, every refusal is listed in the
- * panel, `retryAllCodes` widens the scope, and `maxRetriesPerTurn` bounds a
- * fault that survives every step.
+ * Every failure that reaches this listener is retried, whatever its code or
+ * message: there is no allow-list, no message classifier and no exclusion
+ * list. Only a cancellation (`ABORTED`, or an already-aborted signal) is left
+ * to the loop. `maxAttempts` bounds tries per step and `maxRetriesPerTurn`
+ * bounds a fault that survives every step.
  *
  * Durable-event ordering
  * ----------------------
@@ -48,7 +48,7 @@
 /** Cordis function-plugin name; also the Loader row id used by the patch. */
 export const name = "unlimited-retry";
 
-const PLUGIN_VERSION = "4.0.2";
+const PLUGIN_VERSION = "5.0.0";
 const STATS_PATH = "/unlimited-retry/stats";
 const CONFIG_PATH = "/unlimited-retry/config";
 const RESET_PATH = "/unlimited-retry/reset";
@@ -74,9 +74,8 @@ const LADDER_ROWS = 8;
  * whenever `signal.aborted || failure.code === "ABORTED"`, and the second half
  * of that test means an `ABORTED` failure can reach this listener with the loop
  * signal still live. Retrying it would resurrect work the user just cancelled
- * (and, with an unbounded budget, resurrect it forever), so the check is applied
- * before the configured `excludeCodes`: clearing that list must not re-enable
- * retrying a cancel.
+ * (and, with an unbounded budget, resurrect it forever), so it stays terminal
+ * while every other failure is retried without distinction.
  */
 const ALWAYS_TERMINAL_CODES = Object.freeze(["ABORTED"]);
 
@@ -84,212 +83,19 @@ const ALWAYS_TERMINAL_CODES = Object.freeze(["ABORTED"]);
 const ALWAYS_TERMINAL = new Set(ALWAYS_TERMINAL_CODES);
 
 /**
- * The failure codes a retry can plausibly recover from.
+ * Config keys from earlier versions that no longer affect behaviour.
  *
- * Copied from the shipped `dsh-llm` layer's own `DEFAULT_RETRYABLE_CODES`. That
- * list is the Harness's explicit judgement about which failures are worth
- * re-sending, and a plugin that retries *outside* it is overriding a decision
- * that upstream made deliberately.
- *
- * This is the whole reason 2.x over-retried: it defaulted to "nothing is
- * terminal", so an adapter code such as `PI_AI_ERROR` — which pi-ai emits for
- * both unclassified stream errors *and* explicitly non-retryable `pending` /
- * `deferred` states — was retried with no ceiling until the turn was killed.
+ * Kept only so a stale profile patch or saved panel draft mounts with a warning
+ * naming the removed key instead of leaving the operator wondering why an old
+ * exclusion or code list stopped working.
  */
-const HARNESS_RETRYABLE_CODES = Object.freeze([
-  "EMPTY_RESPONSE",
-  "RATE_LIMIT",
-  "SERVER",
-  "TIMEOUT",
-  "TRANSPORT",
-]);
-
-/** Default allow-list; see {@link HARNESS_RETRYABLE_CODES}. */
-const DEFAULT_RETRY_CODES = HARNESS_RETRYABLE_CODES;
-
-/**
- * Conditions a retry can actually clear, recognised from the failure text.
- *
- * This exists because an allow-list of literal codes cannot survive contact with
- * real providers. A gateway that namespaces its errors — the observed example is
- * `InferHub.ModelArts.81001.400` — never matches a Harness literal, so a policy
- * built only from literals degenerates into "retry nothing" for exactly the
- * providers most likely to be flaky.
- *
- * Transient markers are checked before permanent ones. That ordering is
- * deliberate: a gateway may wrap a recoverable condition in a 4xx (the
- * `tier_limit_exceeded ... concurrency limit exceeded` failure seen locally
- * arrived as a generic upstream error), and wrongly declining such a failure is
- * worse than wrongly retrying it, because the turn ceiling bounds the latter.
- */
-const TRANSIENT_SIGNAL = new RegExp([
-  String.raw`rate.?limit`,
-  String.raw`too many requests`,
-  String.raw`concurren\w* (?:limit|exceeded)`,
-  String.raw`\bbusy\b`,
-  String.raw`overloaded`,
-  String.raw`try again`,
-  String.raw`retry later`,
-  String.raw`please retry`,
-  String.raw`temporarily`,
-  String.raw`unavailable`,
-  String.raw`capacity`,
-  String.raw`queue is full`,
-  String.raw`\btimed? ?out\b`,
-  String.raw`timeout`,
-  String.raw`deadline exceeded`,
-  String.raw`connection (?:reset|refused|closed|error)`,
-  String.raw`\bECONN[A-Z]+\b|\bEAI_AGAIN\b|\bEPIPE\b|\bENOTFOUND\b|\bETIMEDOUT\b`,
-  String.raw`socket hang up`,
-  String.raw`other side closed`,
-  String.raw`premature close`,
-  String.raw`stream ended (?:before|without)`,
-  String.raw`\b5(?:0[0-9]|2[0-9]|29)\b`,
-  String.raw`internal server error`,
-  String.raw`bad gateway`,
-  String.raw`gateway time-?out`,
-  String.raw`service unavailable`,
-].join("|"), "i");
-
-/**
- * Conditions a retry cannot clear: the same bytes produce the same rejection.
- *
- * `invalid argument` is here because that is what a malformed request reports,
- * and re-sending an identical malformed request is the definition of a pointless
- * retry. The observed `CodeArts: Invalid Argument (...)` failure is one of these.
- */
-const PERMANENT_SIGNAL = new RegExp([
-  String.raw`invalid argument`,
-  String.raw`invalid.?request`,
-  String.raw`invalid.?param`,
-  String.raw`invalid.?api.?key`,
-  String.raw`malformed`,
-  String.raw`unsupported`,
-  String.raw`not supported`,
-  String.raw`unrecognized`,
-  String.raw`param\w*.?(?:error|invalid)`,
-  String.raw`\bno_?adapter\b`,
-  String.raw`context.?(?:window|length|overflow)`,
-  String.raw`maximum context`,
-  String.raw`too long`,
-  String.raw`payload too large`,
-  String.raw`length limit exceeded`,
-  String.raw`billing`,
-  String.raw`insufficient (?:balance|quota|funds)`,
-  String.raw`quota`,
-  String.raw`unauthorized`,
-  String.raw`unauthenticated`,
-  String.raw`forbidden`,
-  String.raw`authentication`,
-  String.raw`invalid.?credential`,
-  String.raw`model.?not.?found`,
-  String.raw`^\s*40[0-9]\b`,
-].join("|"), "i");
-
-/** Status tokens the failure text may carry, in the shapes providers use. */
-const STATUS_TOKEN = /(?:^|[^0-9])([1-5][0-9]{2})(?:[^0-9]|$)/g;
-
-/**
- * The status a failure reported, if its text carries one.
- *
- * Only four- and five-hundred values count: a message that happens to contain
- * `81001` or a token count must not be read as a status, which is why the search
- * skips the middle of a longer number run.
- * @param texts - texts to scan, most specific first.
- * @returns the status, or undefined when none is present.
- */
-function statusOf(...texts) {
-  for (const text of texts) {
-    if (typeof text !== "string" || text.length === 0) continue;
-    for (const match of text.matchAll(STATUS_TOKEN)) {
-      const status = Number(match[1]);
-      if (status >= 400 && status <= 599) return status;
-    }
-  }
-  return undefined;
-}
-
-/**
- * Decide whether a failure looks recoverable, from what it says rather than how
- * its code is spelled.
- * @param failure - the failure the loop reported.
- * @returns `"retry"` (retry it), `"stop"` (terminal), or `"unknown"`.
- */
-function classifyFailure(failure) {
-  const message = typeof failure?.message === "string" ? failure.message : "";
-  const code = typeof failure?.code === "string" ? failure.code : "";
-  const status = statusOf(message, code);
-
-  // Evidence that the condition clears beats evidence that it will not, because
-  // a mis-declined transient failure strands a working turn while a mis-retried
-  // permanent one is bounded by the turn ceiling.
-  if (TRANSIENT_SIGNAL.test(message) || TRANSIENT_SIGNAL.test(code)) return "retry";
-  if (PERMANENT_SIGNAL.test(message) || PERMANENT_SIGNAL.test(code)) return "stop";
-
-  if (status !== undefined) {
-    // 408 (request timeout), 409 (conflict), 425 (too early) and 429 (throttled)
-    // are the four-hundreds that a retry can clear; every other 4xx is the
-    // request's own fault.
-    if ([408, 409, 425, 429].includes(status)) return "retry";
-    if (status >= 400 && status < 500) return "stop";
-    return "retry";
-  }
-  return "unknown";
-}
-
-/**
- * Every failure code the Harness itself can produce, for the panel's picker.
- *
- * These come from the shipped `dsh-llm` layer rather than from guesswork, so the
- * UI can offer the real vocabulary instead of asking the operator to spell a
- * constant from memory. Providers still surface their own codes, which is why
- * the picker also accepts free text.
- */
-const KNOWN_FAILURE_CODES = Object.freeze([
-  "ABORTED",
-  "ACCOUNT_QUOTA",
-  "CONTEXT_WINDOW_EXCEEDED",
-  "EMPTY_RESPONSE",
-  "IMAGE_OFFLOAD_REQUIRED",
-  "INVALID_CREDENTIAL",
-  "INVALID_REQUEST",
-  "NO_ADAPTER",
-  "QUOTA",
-  "RATE_LIMIT",
-  "REGISTRATION_DISPOSED",
-  "SERVER",
-  "TIMEOUT",
-  "TRANSPORT",
-  "UNKNOWN",
-]);
-
-/**
- * Codes where a retry re-sends a request that fails identically, so an
- * unbounded budget is pure spend. NOT terminal by default — this is the
- * recommended one-click preset for `excludeCodes`, and mirrors the permanent
- * sets other recovery layers already judge terminal.
- *
- * `IMAGE_OFFLOAD_REQUIRED` is deliberately absent: `dsh-compaction-image-offload`
- * recovers it by shrinking the request, and it registers ahead of this plugin.
- * If it declines, retrying is the correct next move because the retry path
- * re-prepares the request.
- */
-const RECOMMENDED_EXCLUDE = Object.freeze([
-  "AUTH",
-  "UNAUTHORIZED",
-  "FORBIDDEN",
-  "BILLING",
-  "QUOTA",
-  "ACCOUNT_QUOTA",
-  "MISSING_CREDENTIAL",
-  "INVALID_CREDENTIAL",
-  "MODEL_NOT_FOUND",
-  "NO_ADAPTER",
-  "CONTEXT_WINDOW_EXCEEDED",
-  "CONTEXT_OVERFLOW",
-  "CONTEXT_LENGTH",
-  "INVALID_REQUEST",
-]);
+const REMOVED_KEYS = Object.freeze({
+  terminalCodes: "terminalCodes was removed in 5.0.0; every failure is retried regardless of code",
+  excludeCodes: "excludeCodes was removed in 5.0.0; every failure is retried regardless of code",
+  retryCodes: "retryCodes was removed in 5.0.0; every failure is retried regardless of code",
+  retryAllCodes: "retryAllCodes was removed in 5.0.0; every failure is retried regardless of code",
+  classifyTransientFailures: "classifyTransientFailures was removed in 5.0.0; every failure is retried regardless of message",
+});
 
 const DEFAULTS = Object.freeze({
   autoRetry: true,
@@ -300,16 +106,8 @@ const DEFAULTS = Object.freeze({
   jitterRatio: 0.2,
   /** Retry even when the serving adapter published no retryPolicy at all. */
   retryWithoutProviderPolicy: true,
-  /** Read the failure text for transient/permanent evidence, not just the code. */
-  classifyTransientFailures: true,
-  /** Codes this layer will retry; everything else is left to the loop. */
-  retryCodes: DEFAULT_RETRY_CODES,
-  /** Retry any code that is not always-terminal and not excluded. */
-  retryAllCodes: false,
   /** Hard ceiling on retries inside one turn, whatever the codes say. */
   maxRetriesPerTurn: 40,
-  /** Codes that stay terminal even when they are in `retryCodes`. */
-  excludeCodes: Object.freeze([]),
   /** Append `llm/retry` + `llm/retry-started` so the chat surface shows the chain. */
   recordSessionEvents: true,
   log: true,
@@ -325,20 +123,11 @@ const KNOWN_KEYS = Object.freeze([
   "maxDelayMs",
   "jitterRatio",
   "retryWithoutProviderPolicy",
-  "classifyTransientFailures",
-  "retryCodes",
-  "retryAllCodes",
   "maxRetriesPerTurn",
-  "excludeCodes",
   "recordSessionEvents",
   "log",
   "markerFile",
 ]);
-
-/** Keys retired by 2.0.0 that are still accepted as compatibility aliases. */
-const RETIRED_KEYS = Object.freeze({
-  terminalCodes: "terminalCodes was renamed to excludeCodes in 2.0.0",
-});
 
 /**
  * Build the panel-editable schema.
@@ -369,11 +158,7 @@ async function loadConfigSchema() {
     // `normalize()` instead, which is stricter than a hint either way.
     jitterRatio: schemastery.number().min(0).max(1).default(0.2).description("Randomization applied to each delay, as a fraction of the nominal value."),
     retryWithoutProviderPolicy: schemastery.boolean().default(true).description("Retry even when the serving adapter published no retryPolicy."),
-    classifyTransientFailures: schemastery.boolean().default(true).description("Judge an unfamiliar code by what its message says (rate limit, timeout, invalid argument) instead of declining it outright."),
-    retryCodes: schemastery.array(schemastery.string()).default([...DEFAULT_RETRY_CODES]).description("Failure codes this plugin retries. Any other code is left to the loop unless its message is evidence of a transient condition."),
-    retryAllCodes: schemastery.boolean().default(false).description("Retry every code that is not always-terminal and not excluded, including unclassified adapter codes."),
     maxRetriesPerTurn: nullableCount.default(DEFAULTS.maxRetriesPerTurn).description("Hard ceiling on retries inside one turn. Empty or null means no turn ceiling."),
-    excludeCodes: schemastery.array(schemastery.string()).default([]).description("Failure codes that stay terminal even when listed in retryCodes."),
     recordSessionEvents: schemastery.boolean().default(true).description("Append llm/retry and llm/retry-started session events."),
     log: schemastery.boolean().default(true).description("Write retry decisions to the Harness log."),
     markerFile: nullableString.description("Optional absolute path for a one-line JSON mount probe."),
@@ -516,20 +301,10 @@ function canonicalCode(value) {
   return raw === undefined ? undefined : raw.trim().toUpperCase();
 }
 
-/** Build the canonical exclusion set from configured codes. */
-function canonicalCodeSet(codes) {
-  const set = new Set();
-  for (const code of codes) {
-    const canonical = canonicalCode(code);
-    if (canonical !== undefined && canonical.length > 0) set.add(canonical);
-  }
-  return set;
-}
-
 /**
  * Clamp raw config into the values the retry path uses.
  * @param raw - the Loader row's `config`, possibly incomplete or stale.
- * @returns normalized settings plus the legacy keys that were ignored.
+ * @returns normalized settings plus the removed keys that were ignored.
  */
 function normalize(raw) {
   const source = raw !== null && typeof raw === "object" ? raw : {};
@@ -556,19 +331,7 @@ function normalize(raw) {
     : Math.trunc(finite(rawTurnLimit, 0));
   const maxRetriesPerTurn = parsedTurnLimit < 1 ? null : parsedTurnLimit;
 
-  // Canonical on both sides, so `Auth`, `auth` and ` AUTH ` are one exclusion.
-  const legacyExcludes = Array.isArray(source.terminalCodes) ? source.terminalCodes : [];
-  const excludeCodes = canonicalCodeSet([
-    ...legacyExcludes,
-    ...(Array.isArray(source.excludeCodes) ? source.excludeCodes : []),
-  ]);
-  const retryCodes = canonicalCodeSet(
-    Array.isArray(source.retryCodes) && source.retryCodes.length > 0
-      ? source.retryCodes
-      : DEFAULT_RETRY_CODES,
-  );
-
-  const retired = Object.keys(RETIRED_KEYS).filter((key) => Object.hasOwn(source, key));
+  const removed = Object.keys(REMOVED_KEYS).filter((key) => Object.hasOwn(source, key));
 
   return {
     autoRetry: source.autoRetry !== false,
@@ -577,15 +340,11 @@ function normalize(raw) {
     maxDelayMs,
     jitterRatio,
     retryWithoutProviderPolicy: source.retryWithoutProviderPolicy !== false,
-    classifyTransientFailures: source.classifyTransientFailures !== false,
-    retryAllCodes: source.retryAllCodes === true,
-    retryCodes,
     maxRetriesPerTurn,
-    excludeCodes,
     recordSessionEvents: source.recordSessionEvents !== false,
     log: source.log !== false,
     markerFile: nonEmptyString(source.markerFile) ?? null,
-    retired,
+    removed,
   };
 }
 
@@ -602,11 +361,7 @@ function configPayload(cfg) {
     maxDelayMs: cfg.maxDelayMs,
     jitterRatio: cfg.jitterRatio,
     retryWithoutProviderPolicy: cfg.retryWithoutProviderPolicy,
-    retryCodes: [...cfg.retryCodes],
-    classifyTransientFailures: cfg.classifyTransientFailures,
-    retryAllCodes: cfg.retryAllCodes,
     maxRetriesPerTurn: cfg.maxRetriesPerTurn,
-    excludeCodes: [...cfg.excludeCodes],
     recordSessionEvents: cfg.recordSessionEvents,
     log: cfg.log,
     ...cfg.markerFile === null ? {} : { markerFile: cfg.markerFile },
@@ -819,14 +574,12 @@ async function readJsonBody(req) {
 function validateConfigPatch(patch) {
   const value = {};
   for (const key of Object.keys(patch)) {
-    if (key === "resetToRecommendedExcludes") continue;
     if (!KNOWN_KEYS.includes(key)) {
       return { ok: false, status: 400, code: "unknown-key", message: `unknown config key: ${key}` };
     }
   }
   for (const key of [
-    "autoRetry", "retryWithoutProviderPolicy", "classifyTransientFailures",
-    "retryAllCodes", "recordSessionEvents", "log",
+    "autoRetry", "retryWithoutProviderPolicy", "recordSessionEvents", "log",
   ]) {
     if (Object.hasOwn(patch, key)) {
       if (typeof patch[key] !== "boolean") return { ok: false, status: 400, code: "invalid-value", message: `${key} must be a boolean` };
@@ -859,21 +612,6 @@ function validateConfigPatch(patch) {
       value.maxAttempts = Math.trunc(parsed);
     }
   }
-  if (Object.hasOwn(patch, "retryCodes")) {
-    if (!Array.isArray(patch.retryCodes)) {
-      return { ok: false, status: 400, code: "invalid-value", message: "retryCodes must be an array of strings" };
-    }
-    const codes = [];
-    for (const code of patch.retryCodes) {
-      if (typeof code !== "string") return { ok: false, status: 400, code: "invalid-value", message: "retryCodes must contain only strings" };
-      const trimmed = code.trim();
-      if (trimmed.length === 0 || trimmed.length > 120) {
-        return { ok: false, status: 400, code: "invalid-value", message: "each retried code must be 1..120 characters" };
-      }
-      if (!codes.includes(trimmed)) codes.push(trimmed);
-    }
-    value.retryCodes = codes;
-  }
   if (Object.hasOwn(patch, "maxRetriesPerTurn")) {
     if (patch.maxRetriesPerTurn === null || patch.maxRetriesPerTurn === 0) value.maxRetriesPerTurn = null;
     else {
@@ -890,23 +628,6 @@ function validateConfigPatch(patch) {
       return { ok: false, status: 400, code: "invalid-value", message: "markerFile must be null or a non-empty absolute path" };
     } else value.markerFile = patch.markerFile;
   }
-  if (patch.resetToRecommendedExcludes === true) {
-    value.excludeCodes = [...RECOMMENDED_EXCLUDE];
-  } else if (Object.hasOwn(patch, "excludeCodes")) {
-    if (!Array.isArray(patch.excludeCodes)) {
-      return { ok: false, status: 400, code: "invalid-value", message: "excludeCodes must be an array of strings" };
-    }
-    const codes = [];
-    for (const code of patch.excludeCodes) {
-      if (typeof code !== "string") return { ok: false, status: 400, code: "invalid-value", message: "excludeCodes must contain only strings" };
-      const trimmed = code.trim();
-      if (trimmed.length === 0 || trimmed.length > 120) {
-        return { ok: false, status: 400, code: "invalid-value", message: "each excluded code must be 1..120 characters" };
-      }
-      if (!codes.includes(trimmed)) codes.push(trimmed);
-    }
-    value.excludeCodes = codes;
-  }
   if (value.initialDelayMs !== undefined && value.maxDelayMs !== undefined && value.maxDelayMs < value.initialDelayMs) {
     return { ok: false, status: 400, code: "invalid-value", message: "maxDelayMs must be greater than or equal to initialDelayMs" };
   }
@@ -921,7 +642,6 @@ function validateConfigPatch(patch) {
  * @param ctx - the plugin context.
  * @param config - the Loader row's `config`, validated by `Config` when present.
  */
-export { classifyFailure, statusOf };
 export function apply(ctx, config) {
   const cfg = normalize(config);
   const stats = sharedStats();
@@ -959,16 +679,16 @@ export function apply(ctx, config) {
   // ---------------------------------------------------------------------
   // Mount-time reporting: an unbounded budget must never be a surprise.
   // ---------------------------------------------------------------------
-  for (const key of cfg.retired) log("warn", RETIRED_KEYS[key]);
+  for (const key of cfg.removed) log("warn", REMOVED_KEYS[key]);
   if (cfg.autoRetry) {
-    if (cfg.maxAttempts === null && cfg.excludeCodes.size === 0) {
+    if (cfg.maxAttempts === null && cfg.maxRetriesPerTurn === null) {
       log(
         "warn",
-        `no failure code is terminal and maxAttempts is unset: every failed request retries forever, `
-          + `capped only by maxDelayMs=${cfg.maxDelayMs}ms. Add codes to excludeCodes, or set maxAttempts, to bound the spend`,
+        `every failed request retries forever: maxAttempts and maxRetriesPerTurn are both unset, `
+          + `capped only by maxDelayMs=${cfg.maxDelayMs}ms. Set maxAttempts or maxRetriesPerTurn to bound the spend`,
       );
     } else if (cfg.maxAttempts === null) {
-      log("info", `unlimited attempts, ${cfg.excludeCodes.size} terminal code(s), maxDelayMs=${cfg.maxDelayMs}ms`);
+      log("info", `unlimited attempts per step, maxRetriesPerTurn=${cfg.maxRetriesPerTurn}, maxDelayMs=${cfg.maxDelayMs}ms`);
     } else {
       log("info", `at most ${cfg.maxAttempts} retries per step, maxDelayMs=${cfg.maxDelayMs}ms`);
     }
@@ -1014,7 +734,7 @@ export function apply(ctx, config) {
   // Per-step retry ladders
   //
   // A ladder belongs to exactly one step: a new step is a new request context,
-  // so its first transient failure starts again at the initial delay instead of
+  // so its first failure starts again at the initial delay instead of
   // resuming at the previous step's ceiling.
   //
   // The ladder is folded from the `llm/retry` events this plugin already
@@ -1284,7 +1004,6 @@ export function apply(ctx, config) {
       config: configPayload(cfg),
       capabilities: {
         unlimited: cfg.maxAttempts === null,
-        retriesEveryCode: cfg.excludeCodes.size === 0,
         canWriteConfig: typeof ctx.get?.("configEditor")?.edit === "function",
         // Durable events need a registered projection: without a provable
         // chain identity the plugin retries but writes nothing, so a stale
@@ -1296,14 +1015,6 @@ export function apply(ctx, config) {
         sessionProjectionError: projectionError,
       },
       ladder: ladder(),
-      recommendedExclude: [...RECOMMENDED_EXCLUDE],
-      // The real Harness vocabulary, so the panel can offer a picker instead of
-      // asking an operator to spell a constant from memory. Providers still
-      // surface their own codes, which is why the input stays free text too.
-      knownFailureCodes: [...KNOWN_FAILURE_CODES],
-      // The codes the Harness itself declares retryable: the panel shows these as
-      // the default scope and offers them in the picker.
-      harnessRetryableCodes: [...DEFAULT_RETRY_CODES],
       // Rules that apply regardless of configuration, published so the panel can
       // explain them rather than looking like it silently ignored a setting.
       alwaysTerminalCodes: [...ALWAYS_TERMINAL_CODES],
@@ -1414,17 +1125,15 @@ export function apply(ctx, config) {
     const rawCode = nonEmptyString(failure.code) ?? "UNKNOWN";
     const code = canonicalCode(rawCode) ?? "UNKNOWN";
 
-    // A cancelled request is never a candidate, at any configuration. This runs
-    // before the configured exclusions because it is a correctness rule, not a
-    // policy: `dsh-llm` reports `ABORTED` for a cancelled signal even when the
-    // loop's own signal has not flipped yet, so an unguarded retry here would
-    // re-run work the user stopped.
+    // A cancelled request is never a candidate: `dsh-llm` reports `ABORTED` for
+    // a cancelled signal even when the loop's own signal has not flipped yet, so
+    // an unguarded retry here would re-run work the user stopped. Every other
+    // failure is retried without inspecting its code or message.
     /**
      * Refuse a failure, and say why in a way the panel can show.
      *
      * Every decline is recorded: a plugin that silently does nothing is
-     * indistinguishable from one that is broken, and the operator has no way to
-     * learn which code needs adding.
+     * indistinguishable from one that is broken.
      */
     const decline = (reason, detail) => {
       bump(stats.terminalSeen, code);
@@ -1442,34 +1151,6 @@ export function apply(ctx, config) {
 
     if (ALWAYS_TERMINAL.has(code)) {
       return decline("cancelled", "a cancellation is not a fault");
-    }
-
-    if (cfg.excludeCodes.has(code)) {
-      return decline("excluded", "listed in excludeCodes");
-    }
-
-    // What the failure says, when its code is not enough to tell.
-    //
-    // A provider that namespaces its errors (`InferHub.ModelArts.81001.400`) never
-    // matches a Harness literal, so a policy built only from literals degrades to
-    // "retry nothing" for precisely the providers most likely to be flaky.
-    const verdict = cfg.classifyTransientFailures ? classifyFailure(failure) : "unknown";
-    if (verdict === "retry") {
-      log("info", `failure "${code}" reports a recoverable condition; retrying`);
-    } else if (verdict === "stop") {
-      return decline("permanent", "the failure itself says a retry cannot clear it");
-    }
-
-    // Retry scope. A code outside the allow-list is the Harness's own signal that
-    // re-sending will not help, or an adapter code nobody classified — and an
-    // unclassified code is exactly what produced the endless turns under 2.x,
-    // where everything except a cancellation was retried.
-    if (verdict !== "retry" && !cfg.retryAllCodes && !cfg.retryCodes.has(code)) {
-      return decline(
-        "unknown-code",
-        `code is not in the retry set and its message carries no transient evidence `
-          + `(retryCodes: ${[...cfg.retryCodes].join(", ") || "none"})`,
-      );
     }
 
     // A durable retry chain is addressed by (turn, step, provider, policyKey).
@@ -1513,8 +1194,7 @@ export function apply(ctx, config) {
 
     // Turn ceiling. The step ladder resets every step, so a fault that survives
     // each step would otherwise restart at attempt 1 forever and the turn would
-    // never end. This is the backstop that makes that impossible even for a code
-    // the allow-list accepts.
+    // never end. This is the backstop that makes that impossible for any failure.
     if (cfg.maxRetriesPerTurn !== null) {
       const spentThisTurn = chain.turn !== undefined && chain.turn === turn ? chain.turnAttempts ?? 0 : 0;
       if (spentThisTurn >= cfg.maxRetriesPerTurn) {

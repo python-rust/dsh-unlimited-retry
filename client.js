@@ -62,7 +62,6 @@ window.__ModuleLoader__.load({
       ladderBeyond: "and beyond, every delay capped",
       ladderCap: "up to attempt {n}",
       ladderTerminal: "Terminal",
-      ladderTerminalHint: "Excluded codes stop here and fail the turn immediately.",
       policyTitle: "Retry policy",
       policyHint: "Writes to this profile's patch layer. Values survive a restart.",
       enabled: "Retry enabled",
@@ -79,41 +78,20 @@ window.__ModuleLoader__.load({
       recordEvents: "Record session events",
       recordEventsHint: "Append llm/retry and llm/retry-started so the chat surface shows the chain.",
       reasonCancelled: "Cancellation",
-      reasonExcluded: "Excluded in the list below",
-      reasonPermanent: "The failure itself says a retry cannot clear it",
-      reasonUnknown: "Unfamiliar code with no transient evidence",
       declinesTitle: "Left to the loop",
-      declinesHint: "Failures this plugin declined to retry, newest first, with the reason. A silent decline is indistinguishable from a broken plugin, so every one is listed.",
+      declinesHint: "Failures this plugin declined to retry, newest first, with the reason. Only cancellations and retries that could not be recorded safely are declined.",
       declinesEmpty: "No failure has been declined since this process started.",
-      retryThisCode: "Retry this code too",
       colReason: "Reason",
-      classify: "Read the failure message",
-      classifyHint: "Judge an unfamiliar code by what its message says — rate limit, timeout, invalid argument — instead of declining it outright.",
 
       scopeTitle: "What gets retried",
-      scopeHint: "Only codes in this list are retried. Anything else — including a code no adapter classified — is left to the loop, because an unrecognised failure is not evidence that a retry helps.",
-      retryAll: "Retry every code",
-      retryAllHint: "Retry anything that is not a cancellation or an exclusion, including unclassified adapter codes.",
-      retryAllNote: "Every code is eligible. A code nobody classified can then retry until the turn ceiling.",
-      retryNone: "Nothing is retried: every failure is left to the loop.",
+      scopeHint: "Every failed request is retried, whatever its code or message. Only a cancellation is left to the loop.",
       turnCap: "Retries per turn",
       turnCapHint: "Hard stop across all steps of one turn. The step ladder restarts each step, so this is what stops a fault that survives every step.",
-      excludeTitle: "Always terminal",
-      excludeHint: "Failures with these codes are left to the loop instead of retried.",
-      excludeEmpty: "No extra exclusions: the retry set alone decides what is retried.",
-      excludeAdd: "Add a code",
-      excludePlaceholder: "e.g. INVALID_REQUEST",
-      excludeRemove: "Remove {code}",
-      excludeAddAction: "Add",
-      excludePreset: "Use recommended set",
-      excludeClear: "Clear all",
-      excludeUnknown: "Enter a failure code first.",
       alwaysTerminal: "{codes} always stay terminal: a cancellation is not a fault, so it is never retried.",
-      excludeDuplicate: "{code} is already listed.",
       byCode: "By failure code",
       byProvider: "By provider",
       terminalSeen: "Left to the loop",
-      terminalSeenHint: "Failures this plugin declined because their code is terminal.",
+      terminalSeenHint: "Failures this plugin declined, counted by code.",
       recentTitle: "Recent retries",
       recentEmpty: "No retry has been performed since this process started.",
       colAttempt: "Attempt",
@@ -169,7 +147,6 @@ window.__ModuleLoader__.load({
       ladderBeyond: "此后每一次延迟均封顶",
       ladderCap: "至第 {n} 次",
       ladderTerminal: "终止",
-      ladderTerminalHint: "被排除的错误码直接结束该轮，不再重试。",
       policyTitle: "重试策略",
       policyHint: "写入当前 profile 的补丁层，重启后仍然生效。",
       enabled: "启用重试",
@@ -186,41 +163,20 @@ window.__ModuleLoader__.load({
       recordEvents: "写入会话事件",
       recordEventsHint: "追加 llm/retry 与 llm/retry-started，聊天界面才会显示重试链路。",
       reasonCancelled: "取消", 
-      reasonExcluded: "在下方的终止列表中",
-      reasonPermanent: "失败本身说明重试无法解决",
-      reasonUnknown: "陌生错误码，且信息里没有瞬时故障的证据",
       declinesTitle: "交回上层",
-      declinesHint: "本插件决定不重试的失败，按时间倒序，附原因。静默不重试和插件坏掉无法区分，所以每一条都列出来。",
+      declinesHint: "本插件决定不重试的失败，按时间倒序，附原因。只有取消以及无法安全写入会话的链会列在这里。",
       declinesEmpty: "本进程启动以来没有拒过任何失败。",
-      retryThisCode: "这个码也重试",
       colReason: "原因",
-      classify: "读取失败信息",
-      classifyHint: "陌生错误码按信息内容判断（限流、超时、参数非法），而不是一律拒掉。",
 
       scopeTitle: "哪些错误会被重试",
-      scopeHint: "只有在列表里的错误码会重试。其他一律交回上层——包括适配器没能归类的错误码：一个无法识别的失败，并不能作为「重试会有用」的依据。",
-      retryAll: "重试所有错误码",
-      retryAllHint: "除取消和终止码之外全部重试，包括适配器未能归类的码。",
-      retryAllNote: "所有错误码都可重试。未能归类的码会一直重试到本轮上限。",
-      retryNone: "不重试任何错误码：所有失败都交回上层。",
+      scopeHint: "任何失败的请求都会重试，不论错误码或信息；只有取消会交回上层。",
       turnCap: "每轮重试上限",
       turnCapHint: "同一轮内所有步骤合计的硬上限。阶梯每步都会重置，所以这才是挡住「跨步骤持续失败」的那道闸。",
-      excludeTitle: "始终终止",
-      excludeHint: "命中这些错误码的失败交回上层，不再重试。",
-      excludeEmpty: "没有终止错误码：所有失败都会重试。",
-      excludeAdd: "添加错误码",
-      excludePlaceholder: "例如 INVALID_REQUEST",
-      excludeRemove: "移除 {code}",
-      excludeAddAction: "添加",
-      excludePreset: "使用推荐集合",
-      excludeClear: "全部清除",
-      excludeUnknown: "请先输入错误码。",
       alwaysTerminal: "{codes} 始终终止：取消不是故障，因此永不重试。",
-      excludeDuplicate: "已经包含 {code}。",
       byCode: "按错误码",
       byProvider: "按 provider",
       terminalSeen: "交回上层",
-      terminalSeenHint: "因错误码被判定为终止、本插件主动放弃重试的次数。",
+      terminalSeenHint: "本插件主动放弃重试的次数，按错误码统计。",
       recentTitle: "最近重试",
       recentEmpty: "本进程启动以来还没有发生重试。",
       colAttempt: "第几次",
@@ -688,10 +644,6 @@ window.__ModuleLoader__.load({
       const state = useFeed((value) => value);
       const fmt = React.useMemo(() => makeFormat(t), [t]);
       const [draft, setDraft] = React.useState(null);
-      const [codeInput, setCodeInput] = React.useState("");
-      const [codeError, setCodeError] = React.useState(null);
-      const [retryInput, setRetryInput] = React.useState("");
-      const [retryError, setRetryError] = React.useState(null);
       const [pending, setPending] = React.useState(false);
       const [outcome, setOutcome] = React.useState(null);
       const [confirmReset, setConfirmReset] = React.useState(false);
@@ -741,11 +693,7 @@ window.__ModuleLoader__.load({
           maxDelayMs: draft.maxDelayMs,
           jitterRatio: draft.jitterRatio,
           retryWithoutProviderPolicy: draft.retryWithoutProviderPolicy,
-          classifyTransientFailures: draft.classifyTransientFailures,
-          retryCodes: draft.retryCodes,
-          retryAllCodes: draft.retryAllCodes,
           maxRetriesPerTurn: draft.maxRetriesPerTurn,
-          excludeCodes: draft.excludeCodes,
           recordSessionEvents: draft.recordSessionEvents,
         };
         setPending(true);
@@ -788,36 +736,6 @@ window.__ModuleLoader__.load({
           setPending(false);
         }
       }, [feed, t]);
-
-      const addCode = React.useCallback(() => {
-        const code = codeInput.trim();
-        if (code.length === 0) {
-          setCodeError(t("excludeUnknown"));
-          return;
-        }
-        if (draft !== null && Array.isArray(draft.excludeCodes) && draft.excludeCodes.includes(code)) {
-          setCodeError(fmt.fill(t("excludeDuplicate"), { code }));
-          return;
-        }
-        setCodeError(null);
-        setCodeInput("");
-        patch({ excludeCodes: [...(draft?.excludeCodes ?? []), code] });
-      }, [codeInput, draft, fmt, patch, t]);
-
-      const addRetryCode = React.useCallback(() => {
-        const code = retryInput.trim().toUpperCase();
-        if (code.length === 0) {
-          setRetryError(t("excludeUnknown"));
-          return;
-        }
-        if (Array.isArray(draft?.retryCodes) && draft.retryCodes.includes(code)) {
-          setRetryError(fmt.fill(t("excludeDuplicate"), { code }));
-          return;
-        }
-        setRetryError(null);
-        setRetryInput("");
-        patch({ retryCodes: [...(draft?.retryCodes ?? []), code] });
-      }, [draft, fmt, patch, retryInput, t]);
 
       const styleTag = React.createElement("style", { key: "css", children: CSS });
 
@@ -930,7 +848,6 @@ window.__ModuleLoader__.load({
 
       const stats = data.stats ?? {};
       const config = draft ?? serverConfig ?? {};
-      const excluded = Array.isArray(config.excludeCodes) ? config.excludeCodes : [];
       const maxLabel = fmt.duration(config.maxDelayMs);
       const unlimited = config.maxAttempts === null || config.maxAttempts === undefined;
 
@@ -971,107 +888,16 @@ window.__ModuleLoader__.load({
         React.createElement("span", { key: "note", className: "duRungNote" }, maxLabel),
       ]));
 
-      // What this layer will and will not retry. 2.x retried every code except a
-      // cancellation, which is how an unclassified adapter code kept a turn alive.
-      const retrySet = Array.isArray(config.retryCodes) ? config.retryCodes : [];
-      const retryingEverything = config.retryAllCodes === true;
       const scopeCard = React.createElement("div", { key: "scope", className: "duCard" }, [
         React.createElement("div", { key: "h", className: "duCardHead" }, [
           React.createElement("div", { key: "t", className: "duCardTitle" }, t("scopeTitle")),
         ]),
         React.createElement("div", { key: "hint", className: "duCardHint" }, t("scopeHint")),
         React.createElement("div", { key: "b", className: "duCardBody" }, [
-          React.createElement(Field, {
-            key: "all",
-            id: "du-retry-all",
-            label: t("retryAll"),
-            hint: t("retryAllHint"),
-          }, React.createElement(Switch, {
-            id: "du-retry-all",
-            checked: retryingEverything,
-            disabled: !writable || pending || config.autoRetry !== true,
-            onChange: (next) => patch({ retryAllCodes: next }),
-            labelId: "du-retry-all-label",
-            describedById: "du-retry-all-hint",
-          })),
-
-          React.createElement(Field, {
-            key: "classify",
-            id: "du-classify",
-            label: t("classify"),
-            hint: t("classifyHint"),
-          }, React.createElement(Switch, {
-            id: "du-classify",
-            checked: config.classifyTransientFailures !== false,
-            disabled: !writable || pending || config.autoRetry !== true,
-            onChange: (next) => patch({ classifyTransientFailures: next }),
-            labelId: "du-classify-label",
-            describedById: "du-classify-hint",
-          })),
-
-          retryingEverything
-            ? React.createElement("div", { key: "allnote", className: "duFieldHint" }, t("retryAllNote"))
-            : React.createElement("div", { key: "chips", className: "duChips" }, retrySet.length === 0
-                ? React.createElement("div", { className: "duEmptyLine" }, t("retryNone"))
-                : retrySet.map((code) => React.createElement("span", {
-                    key: code,
-                    className: "duChip",
-                    "data-mono": "true",
-                  }, [
-                    React.createElement("span", { key: "c" }, code),
-                    React.createElement("button", {
-                      key: "x",
-                      type: "button",
-                      className: "duChipX",
-                      disabled: !writable || pending || config.autoRetry !== true,
-                      "aria-label": fmt.fill(t("excludeRemove"), { code }),
-                      title: fmt.fill(t("excludeRemove"), { code }),
-                      onClick: () => patch({ retryCodes: retrySet.filter((entry) => entry !== code) }),
-                    }, "×"),
-                  ]))),
-
-          React.createElement("div", {
-            key: "add",
-            style: { display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginTop: 4 },
-          }, [
-            React.createElement("input", {
-              key: "i",
-              id: "du-retry-input",
-              className: "duInput",
-              type: "text",
-              autoComplete: "off",
-              spellCheck: false,
-              disabled: !writable || pending || config.autoRetry !== true || retryingEverything,
-              value: retryInput,
-              placeholder: t("excludePlaceholder"),
-              list: "du-code-options-scope",
-              "aria-label": t("retryCodes"),
-              onChange: (event) => {
-                setRetryInput(event.target.value);
-                setRetryError(null);
-              },
-              onKeyDown: (event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  addRetryCode();
-                }
-              },
-            }),
-            React.createElement("datalist", { key: "codes", id: "du-code-options-scope" },
-              (data.knownFailureCodes ?? []).concat(data.harnessRetryableCodes ?? []).map((code) =>
-                React.createElement("option", { key: code, value: code }))),
-            React.createElement("button", {
-              key: "b",
-              type: "button",
-              className: "duBtn",
-              disabled: !writable || pending || config.autoRetry !== true || retryingEverything,
-              onClick: addRetryCode,
-            }, t("excludeAddAction")),
-          ]),
-          retryError === null
-            ? null
-            : React.createElement("div", { key: "e", className: "duFieldHint", "data-tone": "error", role: "alert" }, retryError),
-
+          React.createElement("div", { key: "locked", className: "duEmptyLine", style: { marginBottom: 10 } },
+            fmt.fill(t("alwaysTerminal"), {
+              codes: (data.alwaysTerminalCodes ?? []).join(", "),
+            })),
           React.createElement(Field, {
             key: "turncap",
             id: "du-turn-cap",
@@ -1251,99 +1077,6 @@ window.__ModuleLoader__.load({
                 describedById: "du-record-events-hint",
               })),
 
-            React.createElement("div", { key: "codes", className: "duField" }, [
-              React.createElement("div", { key: "l" }, [
-                React.createElement("div", { key: "t", className: "duFieldLabel" }, t("excludeTitle")),
-                React.createElement("div", { key: "h", className: "duFieldHint" }, t("excludeHint")),
-              ]),
-              React.createElement("div", { key: "b", className: "duFieldBody", style: { flexDirection: "column", alignItems: "stretch" } }, [
-                React.createElement("div", { key: "locked", className: "duEmptyLine" },
-                  fmt.fill(t("alwaysTerminal"), {
-                    codes: (data.alwaysTerminalCodes ?? []).join(", "),
-                  })),
-                excluded.length === 0
-                  ? React.createElement("div", { key: "empty", className: "duEmptyLine" }, t("excludeEmpty"))
-                  : React.createElement("div", { key: "chips", className: "duChips" }, excluded.map((code) =>
-                      React.createElement("span", { key: code, className: "duChip" }, [
-                        code,
-                        React.createElement("button", {
-                          key: "x",
-                          type: "button",
-                          className: "duChipX",
-                          "aria-label": fmt.fill(t("excludeRemove"), { code }),
-                          title: fmt.fill(t("excludeRemove"), { code }),
-                          disabled: !writable || pending,
-                          onClick: () => patch({ excludeCodes: excluded.filter((entry) => entry !== code) }),
-                          children: "×",
-                        }),
-                      ]),
-                    )),
-                React.createElement("div", {
-                  key: "add",
-                  style: { display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginTop: 4 },
-                }, [
-                  React.createElement("input", {
-                    key: "input",
-                    className: "duInput",
-                    type: "text",
-                    list: "du-code-options",
-                    "aria-label": t("excludeAdd"),
-                    placeholder: t("excludePlaceholder"),
-                    disabled: !writable || pending,
-                    value: codeInput,
-                    onChange: (event) => {
-                      setCodeError(null);
-                      setCodeInput(event.target.value);
-                    },
-                    onKeyDown: (event) => {
-                      if (event.key !== "Enter") return;
-                      event.preventDefault();
-                      addCode();
-                    },
-                  }),
-                  // Suggested from the codes the Harness itself can produce; the
-                  // field stays free text because providers add their own.
-                  React.createElement("datalist", { key: "codes", id: "du-code-options" },
-                    (data.knownFailureCodes ?? []).map((code) =>
-                      React.createElement("option", { key: code, value: code }))),
-                  React.createElement("button", {
-                    key: "add-btn",
-                    type: "button",
-                    className: "duBtn",
-                    disabled: !writable || pending || codeInput.trim().length === 0,
-                    onClick: addCode,
-                    children: t("excludeAddAction"),
-                  }),
-                  React.createElement("button", {
-                    key: "preset",
-                    type: "button",
-                    className: "duBtn",
-                    "data-variant": "quiet",
-                    disabled: !writable || pending,
-                    onClick: () => patch({ excludeCodes: [...(data.recommendedExclude ?? [])] }),
-                    children: t("excludePreset"),
-                  }),
-                  excluded.length === 0
-                    ? null
-                    : React.createElement("button", {
-                        key: "clear",
-                        type: "button",
-                        className: "duBtn",
-                        "data-variant": "quiet",
-                        disabled: !writable || pending,
-                        onClick: () => patch({ excludeCodes: [] }),
-                        children: t("excludeClear"),
-                      }),
-                ]),
-                codeError === null
-                  ? null
-                  : React.createElement("div", {
-                      key: "err",
-                      style: { fontSize: 11, lineHeight: "17px", color: "var(--dsw-alias-state-error-primary)" },
-                      role: "alert",
-                    }, codeError),
-              ]),
-            ]),
           ]),
         ),
       ]);
@@ -1413,13 +1146,6 @@ window.__ModuleLoader__.load({
           React.createElement("div", { key: "hint", className: "duCardHint" }, t("ladderHint")),
           React.createElement("div", { key: "b", className: "duCardBody" }, [
             React.createElement("div", { key: "rungs", className: "duLadder" }, ladderRungs),
-            excluded.length === 0
-              ? null
-              : React.createElement("div", {
-                  key: "terminal",
-                  className: "duFieldHint",
-                  style: { marginTop: 10 },
-                }, t("ladderTerminalHint")),
           ]),
         ]),
 
@@ -1500,41 +1226,24 @@ window.__ModuleLoader__.load({
               : React.createElement("div", { className: "duTableWrap" },
                   React.createElement("table", { className: "duTable" }, [
                     React.createElement("thead", { key: "head" },
-                      React.createElement("tr", null, [
-                        React.createElement("th", { key: "c", scope: "col" }, t("colCode")),
-                        React.createElement("th", { key: "r", scope: "col" }, t("colReason")),
-                        React.createElement("th", { key: "w", scope: "col" }, t("colWhen")),
-                        React.createElement("th", { key: "a", scope: "col" }, ""),
-                      ]),
-                    ),
-                    React.createElement("tbody", { key: "body" }, declines.map((row, index) => {
-                      const reasonLabel = {
-                        cancelled: t("reasonCancelled"),
-                        excluded: t("reasonExcluded"),
-                        permanent: t("reasonPermanent"),
-                        "unknown-code": t("reasonUnknown"),
-                      }[row.reason] ?? String(row.reason);
-                      const alreadyRetried = retrySet.includes(row.code) || retryingEverything;
-                      return React.createElement("tr", { key: `${row.at}-${index}` }, [
-                        React.createElement("td", { key: "c", "data-mono": "true", title: row.message ?? "" }, row.code),
-                        React.createElement("td", { key: "r" }, reasonLabel),
+                    React.createElement("tr", null, [
+                      React.createElement("th", { key: "c", scope: "col" }, t("colCode")),
+                      React.createElement("th", { key: "r", scope: "col" }, t("colReason")),
+                      React.createElement("th", { key: "w", scope: "col" }, t("colWhen")),
+                    ]),
+                  ),
+                  React.createElement("tbody", { key: "body" }, declines.map((row, index) => {
+                    const reasonLabel = {
+                      cancelled: t("reasonCancelled"),
+                    }[row.reason] ?? String(row.reason);
+                    return React.createElement("tr", { key: `${row.at}-${index}` }, [
+                      React.createElement("td", { key: "c", "data-mono": "true", title: row.message ?? "" }, row.code),
+                      React.createElement("td", { key: "r" }, reasonLabel),
                         React.createElement("td", {
                           key: "w",
                           "data-muted": "true",
                           title: fmt.clock(row.at),
                         }, fmt.relative(row.at, now)),
-                        React.createElement("td", { key: "a" },
-                          // Cancellations and explicit exclusions are policy, not
-                          // an oversight, so they get no "add it back" affordance.
-                          row.reason === "permanent" || row.reason === "unknown-code"
-                            ? React.createElement("button", {
-                                type: "button",
-                                className: "duBtn",
-                                "data-variant": "quiet",
-                                disabled: !writable || pending || alreadyRetried,
-                                onClick: () => patch({ retryCodes: [...retrySet, row.code] }),
-                              }, alreadyRetried ? t("unlimited") : t("retryThisCode"))
-                            : null),
                       ]);
                     })),
                   ]),

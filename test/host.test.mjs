@@ -176,11 +176,7 @@ schemaTest("Config is a native schemastery schema with documented defaults", () 
     maxDelayMs: 60000,
     jitterRatio: 0.2,
     retryWithoutProviderPolicy: true,
-    classifyTransientFailures: true,
-    retryCodes: ["EMPTY_RESPONSE", "RATE_LIMIT", "SERVER", "TIMEOUT", "TRANSPORT"],
-    retryAllCodes: false,
     maxRetriesPerTurn: 40,
-    excludeCodes: [],
     recordSessionEvents: true,
     log: true,
   });
@@ -219,14 +215,14 @@ test("autoRetry:false leaves failures terminal", async () => {
   await fake.dispose();
 });
 
-test("excludeCodes stays terminal and is counted", async () => {
+test("removed excludeCodes config no longer stops a retry", async () => {
   const fake = fakeContext();
   plugin.apply(fake.ctx, { excludeCodes: ["AUTH"], initialDelayMs: 1, maxDelayMs: 2 });
 
   const payload = failurePayload("AUTH");
   const action = await fake.fire("agent/request-error", payload, async () => undefined);
-  assert.equal(action, undefined);
-  assert.equal(payload.agent.appended.length, 0, "a terminal failure appends nothing");
+  assert.deepEqual(action, { kind: "retry" });
+  assert.equal(payload.agent.appended.length, 2, "the retry is scheduled and started");
   await fake.dispose();
 });
 
@@ -331,7 +327,7 @@ test("a new step restarts the ladder instead of continuing at the ceiling", asyn
   await fake.dispose();
 });
 
-test("retryAllCodes stays live and legacy terminalCodes still mounts as excludeCodes", async () => {
+test("removed retry-scope config keys are ignored and reported", async () => {
   const warnings = [];
   const fake = fakeContext({
     logger: {
@@ -341,21 +337,31 @@ test("retryAllCodes stays live and legacy terminalCodes still mounts as excludeC
       debug: () => {},
     },
   });
-  // retryAllCodes is a live 4.x setting; a 1.x patch using terminalCodes must
-  // still mount, with only the genuine alias reported as retired.
-  plugin.apply(fake.ctx, { retryAllCodes: true, terminalCodes: ["AUTH"], initialDelayMs: 1, maxDelayMs: 2 });
+  // A stale profile patch still mounts, but every old scope key is reported as
+  // removed so the operator knows it no longer narrows what gets retried.
+  plugin.apply(fake.ctx, {
+    retryAllCodes: true,
+    retryCodes: ["TRANSPORT"],
+    excludeCodes: ["AUTH"],
+    classifyTransientFailures: false,
+    terminalCodes: ["AUTH"],
+    initialDelayMs: 1,
+    maxDelayMs: 2,
+  });
 
   assert.ok(
-    warnings.some((line) => line.includes("terminalCodes was renamed to excludeCodes")),
-    "terminalCodes is reported as a 1.x alias",
+    warnings.some((line) => line.includes("terminalCodes was removed in 5.0.0")),
+    "terminalCodes is reported as removed",
   );
   assert.ok(
-    !warnings.some((line) => line.includes("retryAllCodes was removed")),
-    "retryAllCodes must not be reported as a removed 2.0.0 key",
+    warnings.some((line) => line.includes("excludeCodes was removed in 5.0.0")),
+    "excludeCodes is reported as removed",
   );
+  assert.ok(warnings.some((line) => line.includes("retryCodes was removed in 5.0.0")));
+  assert.ok(warnings.some((line) => line.includes("classifyTransientFailures was removed in 5.0.0")));
 
   const action = await fake.fire("agent/request-error", failurePayload("AUTH"), async () => undefined);
-  assert.equal(action, undefined, "terminalCodes is honoured as excludeCodes");
+  assert.deepEqual(action, { kind: "retry" }, "the removed keys no longer narrow the scope");
   await fake.dispose();
 });
 
@@ -407,9 +413,8 @@ test("the stats endpoint reports the live read model", async () => {
   assert.equal(body.plugin.name, "unlimited-retry");
   assert.equal(body.config.maxAttempts, null);
   assert.equal(body.capabilities.unlimited, true);
-  assert.equal(body.capabilities.retriesEveryCode, true);
+  assert.equal(body.config.retryCodes, undefined, "removed scope keys stay out of the read model");
   assert.ok(Array.isArray(body.ladder) && body.ladder.length > 0);
-  assert.ok(body.recommendedExclude.includes("AUTH"));
   await fake.dispose();
 });
 
@@ -506,11 +511,7 @@ test("the panel's whole policy body is validated field by field", async () => {
     maxDelayMs: 60000,
     jitterRatio: 0.2,
     retryWithoutProviderPolicy: true,
-    classifyTransientFailures: true,
-    retryCodes: ["TRANSPORT", "RATE_LIMIT"],
-    retryAllCodes: true,
     maxRetriesPerTurn: 18,
-    excludeCodes: [],
     recordSessionEvents: true,
   };
   const response = captureResponse();
@@ -547,30 +548,36 @@ test("a config patch with an unknown key is rejected before any write", async ()
   await fake.dispose();
 });
 
-test("the recommended preset writes the permanent code set", async () => {
+test("removed policy keys are rejected by the config route", async () => {
   const routes = new Map();
-  let written;
+  let edits = 0;
   const fake = fakeContext({
     services: {
       webServer: { register: (route) => (routes.set(route.path, route), () => {}) },
       configEditor: {
         entries: () => [{ options: { id: "unlimited-retry" } }],
-        edit: async (_entry, change) => {
-          written = change({}, {});
-        },
+        edit: async () => { edits += 1; },
       },
     },
   });
   plugin.apply(fake.ctx, {});
 
-  const response = captureResponse();
-  await routes.get("/unlimited-retry/config").handler(
-    fakeRequest("POST", { "content-type": "application/json" }, JSON.stringify({ resetToRecommendedExcludes: true })),
-    response.res,
-  );
-  assert.equal(response.status, 200);
-  assert.ok(written.excludeCodes.includes("AUTH"));
-  assert.ok(written.excludeCodes.includes("CONTEXT_OVERFLOW"));
+  for (const body of [
+    { resetToRecommendedExcludes: true },
+    { retryCodes: ["TRANSPORT"] },
+    { retryAllCodes: true },
+    { classifyTransientFailures: false },
+    { excludeCodes: ["AUTH"] },
+  ]) {
+    const response = captureResponse();
+    await routes.get("/unlimited-retry/config").handler(
+      fakeRequest("POST", { "content-type": "application/json" }, JSON.stringify(body)),
+      response.res,
+    );
+    assert.equal(response.status, 400, JSON.stringify(body));
+    assert.equal(JSON.parse(response.text()).code, "unknown-key");
+  }
+  assert.equal(edits, 0, "a removed key must never reach the config editor");
   await fake.dispose();
 });
 
@@ -711,10 +718,9 @@ function fakeRequest(method, headers = {}, body) {
 // reached from.
 // ---------------------------------------------------------------------------
 
-test("a cancelled request is never retried, even with no exclusions at all", async () => {
+test("a cancelled request is never retried", async () => {
   const fake = fakeContext();
-  // Deliberately the most permissive configuration: no codes excluded.
-  plugin.apply(fake.ctx, { excludeCodes: [], maxAttempts: null, initialDelayMs: 1, maxDelayMs: 2 });
+  plugin.apply(fake.ctx, { maxAttempts: null, initialDelayMs: 1, maxDelayMs: 2 });
 
   const payload = failurePayload("ABORTED");
   const action = await fake.fire("agent/request-error", payload, async () => undefined);
@@ -725,7 +731,7 @@ test("a cancelled request is never retried, even with no exclusions at all", asy
 
 test("the cancellation guard ignores case and surrounding whitespace", async () => {
   const fake = fakeContext();
-  plugin.apply(fake.ctx, { excludeCodes: [], initialDelayMs: 1, maxDelayMs: 2 });
+  plugin.apply(fake.ctx, { initialDelayMs: 1, maxDelayMs: 2 });
 
   for (const spelling of ["ABORTED", "aborted", "Aborted", " ABORTED ", "\taborted\n"]) {
     const action = await fake.fire(
@@ -740,24 +746,21 @@ test("the cancellation guard ignores case and surrounding whitespace", async () 
 
 test("a code merely starting with ABORT is not treated as a cancellation", async () => {
   const fake = fakeContext();
-  plugin.apply(fake.ctx, { excludeCodes: [], retryAllCodes: true, initialDelayMs: 1, maxDelayMs: 2 });
+  plugin.apply(fake.ctx, { initialDelayMs: 1, maxDelayMs: 2 });
 
   const action = await fake.fire("agent/request-error", failurePayload("ABORT_WATCHDOG_EXPIRED"), async () => undefined);
   assert.deepEqual(action, { kind: "retry" }, "the guard is an exact match, not a prefix test");
   await fake.dispose();
 });
 
-test("configured exclusions are matched canonically too", async () => {
+test("a failure whose message looks permanent is still retried", async () => {
   const fake = fakeContext();
-  // Mixed case and padding in the operator's own list must still match.
-  plugin.apply(fake.ctx, { excludeCodes: ["auth", "  Quota  "], initialDelayMs: 1, maxDelayMs: 2 });
+  plugin.apply(fake.ctx, { initialDelayMs: 1, maxDelayMs: 2 });
 
-  for (const code of ["AUTH", "auth", "Quota", "QUOTA"]) {
-    const action = await fake.fire("agent/request-error", failurePayload(code), async () => undefined);
-    assert.equal(action, undefined, `"${code}" must match the configured exclusion`);
-  }
-  const action = await fake.fire("agent/request-error", failurePayload("TRANSPORT"), async () => undefined);
-  assert.deepEqual(action, { kind: "retry" }, "an unrelated code still retries");
+  const action = await fake.fire("agent/request-error", failurePayload("AUTH", {
+    message: "unauthorized: invalid api key",
+  }), async () => undefined);
+  assert.deepEqual(action, { kind: "retry" }, "no code or message is classified as terminal");
   await fake.dispose();
 });
 
@@ -766,7 +769,7 @@ test("a cancelled request is counted as terminal, not as a silent no-op", async 
   const fake = fakeContext({
     services: { webServer: { register: (route) => (routes.set(route.path, route), () => {}) } },
   });
-  plugin.apply(fake.ctx, { excludeCodes: [], initialDelayMs: 1, maxDelayMs: 2 });
+  plugin.apply(fake.ctx, { initialDelayMs: 1, maxDelayMs: 2 });
 
   // Counters are process-wide, so read deltas rather than absolutes.
   const read = () => {
@@ -1208,26 +1211,28 @@ test("records stay internally consistent with the counters", async () => {
 });
 
 // ---------------------------------------------------------------------------
-// Retry scope: 2.x retried every code except a cancellation.
+// Retry scope: every failure is retried.
 //
-// That default produced endless turns in practice. The plugin now retries only
-// the codes the Harness itself declares retryable, and a code it does not
-// recognise is terminal — because "unrecognised" is precisely what an adapter
-// emits when it has already decided the failure is not worth re-sending.
+// There is no code allow-list, message classifier or exclusion list: if an
+// error reaches this listener and it is not a cancellation, it is retried.
+// The turn ceiling remains the bounded stop for a fault that survives every
+// step.
 // ---------------------------------------------------------------------------
 
-test("an adapter code the Harness calls non-retryable is never retried by default", async () => {
+test("an adapter code the Harness calls non-retryable is retried", async () => {
   const fake = fakeContext();
   plugin.apply(fake.ctx, { initialDelayMs: 1, maxDelayMs: 2 });
 
-  // pi-ai emits PI_AI_ERROR for its explicitly non-retryable `pending` and
-  // `deferred` states, and for stream errors it cannot classify. 2.x retried it.
-  const action = await fake.fire("agent/request-error", failurePayload("PI_AI_ERROR"), async () => undefined);
-  assert.equal(action, undefined, "left to the loop");
+  // The observed failure: pi-ai reports `upstream request failed` as
+  // PI_AI_ERROR, which both dsh-llm-retry and the old classifier declined.
+  const action = await fake.fire("agent/request-error", failurePayload("PI_AI_ERROR", {
+    message: "upstream_error: Upstream request failed",
+  }), async () => undefined);
+  assert.deepEqual(action, { kind: "retry" });
   await fake.dispose();
 });
 
-test("an unclassified code is terminal, and the decision is counted", async () => {
+test("an unclassified code is retried, not declined", async () => {
   const routes = new Map();
   const fake = fakeContext({
     services: { webServer: { register: (route) => (routes.set(route.path, route), () => {}) } },
@@ -1235,40 +1240,31 @@ test("an unclassified code is terminal, and the decision is counted", async () =
   plugin.apply(fake.ctx, { initialDelayMs: 1, maxDelayMs: 2 });
 
   const action = await fake.fire("agent/request-error", failurePayload("SOMETHING_NEW"), async () => undefined);
-  assert.equal(action, undefined);
+  assert.deepEqual(action, { kind: "retry" });
 
   const response = captureResponse();
   routes.get("/unlimited-retry/stats").handler(fakeRequest("GET"), response.res);
   const stats = JSON.parse(response.text()).stats;
   assert.ok(
-    stats.terminalSeen.some((row) => row.code === "SOMETHING_NEW"),
-    "the panel must show why nothing happened",
+    !stats.terminalSeen.some((row) => row.code === "SOMETHING_NEW"),
+    "a retried failure must not be counted as declined",
   );
   await fake.dispose();
 });
 
-test("retryAllCodes opts back into retrying a code outside the set", async () => {
-  const fake = fakeContext();
-  plugin.apply(fake.ctx, { retryAllCodes: true, initialDelayMs: 1, maxDelayMs: 2 });
-
-  const action = await fake.fire("agent/request-error", failurePayload("PI_AI_ERROR"), async () => undefined);
-  assert.deepEqual(action, { kind: "retry" });
-  await fake.dispose();
-});
-
-test("excludeCodes still wins over the retry set", async () => {
+test("removed excludeCodes no longer wins over a retryable failure", async () => {
   const fake = fakeContext();
   plugin.apply(fake.ctx, { excludeCodes: ["TRANSPORT"], initialDelayMs: 1, maxDelayMs: 2 });
 
   const action = await fake.fire("agent/request-error", failurePayload("TRANSPORT"), async () => undefined);
-  assert.equal(action, undefined, "an explicit exclusion overrides an allowed code");
+  assert.deepEqual(action, { kind: "retry" }, "the removed exclusion list is ignored");
   await fake.dispose();
 });
 
 test("the turn ceiling stops a fault that survives every step", async () => {
   // The step ladder restarts at 1 every step, so a persistent fault would spend
   // the whole budget again and again and the turn would never end. The ceiling is
-  // what makes that impossible, whatever the code says.
+  // what makes that impossible, whatever the failure.
   const fake = fakeContext();
   plugin.apply(fake.ctx, { maxRetriesPerTurn: 3, initialDelayMs: 1, maxDelayMs: 2 });
 
@@ -1295,30 +1291,18 @@ test("the turn ceiling stops a fault that survives every step", async () => {
 });
 
 // ---------------------------------------------------------------------------
-// A code allow-list cannot survive contact with real providers.
-//
-// A gateway that namespaces its errors never matches a Harness literal, so a
-// policy built only from literals quietly degenerates into "retry nothing" for
-// exactly the providers most likely to be flaky. The failures below are the two
-// shapes actually observed locally: a namespaced 400 that is permanent, and a
-// generic upstream error whose text describes a transient condition.
+// Provider error shapes that used to be classified terminal by message.
 // ---------------------------------------------------------------------------
 
-test("the observed CodeArts 400 is terminal, and its message is why", async () => {
+test("the observed CodeArts 400 is retried too", async () => {
   const fake = fakeContext();
   plugin.apply(fake.ctx, { initialDelayMs: 1, maxDelayMs: 2 });
 
-  // `Invalid Argument` means the request bytes are wrong: the same bytes get the
-  // same 400. Retrying it is the pointless retry this release removed.
   const action = await fake.fire("agent/request-error", failurePayload("InferHub.ModelArts.81001.400", {
-    message: 'CodeArts: Invalid Argument (InferHub.ModelArts.81001.400)',
+    message: "CodeArts: Invalid Argument (InferHub.ModelArts.81001.400)",
   }), async () => undefined);
 
-  assert.equal(action, undefined);
-
-  const routes = new Map();
-  const withRoutes = fakeContext({ services: { webServer: { register: (r) => (routes.set(r.path, r), () => {}) } } });
-  await withRoutes.dispose();
+  assert.deepEqual(action, { kind: "retry" });
   await fake.dispose();
 });
 
@@ -1347,7 +1331,7 @@ test("a concurrency limit wrapped in a generic upstream error still retries", as
   await fake.dispose();
 });
 
-test("context overflow stays terminal however it is spelled", async () => {
+test("context overflow is retried too", async () => {
   const fake = fakeContext();
   plugin.apply(fake.ctx, { initialDelayMs: 1, maxDelayMs: 2 });
 
@@ -1355,11 +1339,11 @@ test("context overflow stays terminal however it is spelled", async () => {
     message: "maximum context length is 128000 tokens",
   }), async () => undefined);
 
-  assert.equal(action, undefined, "resending an oversized request cannot help");
+  assert.deepEqual(action, { kind: "retry" }, "no message classification can decline it");
   await fake.dispose();
 });
 
-test("every decline records a reason the panel can show", async () => {
+test("the only recorded decline is a cancellation", async () => {
   const routes = new Map();
   const fake = fakeContext({
     services: { webServer: { register: (r) => (routes.set(r.path, r), () => {}) } },
@@ -1375,25 +1359,23 @@ test("every decline records a reason the panel can show", async () => {
   };
   const before = readDeclines().length;
 
-  await fake.fire("agent/request-error", failurePayload("SOMETHING_NEW"), async () => undefined);
-  await fake.fire("agent/request-error", failurePayload("InferHub.ModelArts.81001.400", {
-    message: "CodeArts: Invalid Argument (InferHub.ModelArts.81001.400)",
-  }), async () => undefined);
-  await fake.fire("agent/request-error", failurePayload("ABORTED"), async () => undefined);
+  const retried = await fake.fire("agent/request-error", failurePayload("SOMETHING_NEW"), async () => undefined);
+  assert.deepEqual(retried, { kind: "retry" });
+  const cancelled = await fake.fire("agent/request-error", failurePayload("ABORTED"), async () => undefined);
+  assert.equal(cancelled, undefined);
 
   const fresh = readDeclines().slice(0, readDeclines().length - before);
 
   assert.deepEqual(
     fresh.map((row) => row.reason),
-    ["cancelled", "permanent", "unknown-code"],
-    "newest first, one entry per refusal",
+    ["cancelled"],
+    "only a cancellation is refused",
   );
-  assert.equal(fresh[1].code, "INFERHUB.MODELARTS.81001.400");
-  assert.match(fresh[1].message, /Invalid Argument/);
+  assert.equal(fresh[0].code, "ABORTED");
   await fake.dispose();
 });
 
-test("classifyTransientFailures:false restores literal-only scope", async () => {
+test("removed classifyTransientFailures:false cannot narrow the scope", async () => {
   const fake = fakeContext();
   plugin.apply(fake.ctx, { classifyTransientFailures: false, initialDelayMs: 1, maxDelayMs: 2 });
 
@@ -1401,6 +1383,6 @@ test("classifyTransientFailures:false restores literal-only scope", async () => 
     message: "membership concurrency limit exceeded",
   }), async () => undefined);
 
-  assert.equal(action, undefined, "the toggle has to be honoured");
+  assert.deepEqual(action, { kind: "retry" }, "the removed toggle is ignored");
   await fake.dispose();
 });

@@ -55,7 +55,7 @@ error: profile "desktop" is managed exclusively by the Electron application
 
 ## 为什么要单独做一个插件
 
-DSH 自带的 `@deepseek-ai/dsh-llm-retry` 只负责**执行**重试，真正的预算在每家 provider 适配器的 `retryPolicy` 上。它默认的 `mode: "normal"` 在 `maxRetries`（本构建是 5）之后就把决定权交出去，于是 step 失败、turn 以错误结束、整轮运行终止。`mode: "always"` 会按该 provider 自己的延迟上限重试这一路上的每个失败，但它仍然是按 provider 全有全无：无法跨路由判断陌生错误码，也没有整轮预算。
+DSH 自带的 `@deepseek-ai/dsh-llm-retry` 只负责**执行**重试，真正的预算在每家 provider 适配器的 `retryPolicy` 上。它默认的 `mode: "normal"` 在 `maxRetries`（本构建是 5）之后就把决定权交出去，于是 step 失败、turn 以错误结束、整轮运行终止。`mode: "always"` 会按该 provider 自己的延迟上限重试这一路上的每个失败，但它仍然只作用于单个 provider，也没有整轮预算。
 
 本插件在所有恢复层**之后**再加一层。`agent/request-error` 是 waterfall 事件，Cordis 从最外层开始依次调用，所以**最后注册的监听器在最内层**：其他所有恢复先决定，只有没人接手的失败才会落到这里。
 
@@ -90,7 +90,8 @@ DSH 自带的 `@deepseek-ai/dsh-llm-retry` 只负责**执行**重试，真正的
 
 ### 重试行为
 
-- 🔁 **在诚实的地方才无限**：对「有可能恢复」的错误码不设每步次数上限，但每轮有一道硬上限，永久故障无法把一轮拖住
+- 🔁 **任何失败都会重试**：没有错误码白名单、信息分类器或排除列表；`PI_AI_ERROR`、带命名空间的网关错误码、`invalid argument`、上下文溢出都会重试，只有取消交回上层
+- 🔁 **在诚实的地方才无限**：不设每步次数上限（除非你设置），每轮有一道硬上限，跨步骤持续存在的故障无法把一轮永久拖住
 - ⏱️ **指数退避 + 抖动**：`initialDelayMs` 起算，每次翻倍，封顶 `maxDelayMs`，每轮叠加随机抖动避免同步风暴
 - 🚧 **上限是硬约束**：`maxDelayMs` 是天花板，**任何配置冲突都以它为准**。设了 10ms 就是 10ms，不会因为 `initialDelayMs` 更大而被悄悄抬高
 - 🛑 **取消永不重试**：`ABORTED` 在任何配置下都终止（见下）
@@ -125,11 +126,10 @@ Harness 按 `(turn, step, provider, policyKey)` 保存重试链，并拒绝打�
 - 📊 **实时状态**：小标签显示宿主端是否有响应
 - 🔢 **计数器**：累计重试、等待中的请求、正在重试的会话、最近一次重试、运行时长
 - 🪜 **实际重试顺序**：每次尝试会发生什么；不设上限时如实显示 `No limit`
-- 📈 **分布**：按错误码、按 provider；另有一栏因错误码被判终止而主动放弃的次数
+- 📈 **分布**：按错误码、按 provider，以及主动放弃的次数
 - 🕒 **最近重试**：第几次、错误码、provider、延迟、时间（相对显示）
 - ⚙️ **策略编辑**：开关与数字直接经 `configEditor` 写回 profile 补丁层，重启仍生效，并热重载宿主端
 - 🗂️ **插件页也能打开**：在 DSH 0.2.3 上宿主会声明这是它自己的设置页，因此同一块面板也会出现在插件页该 bundle 的行上，不需要维护第二份页面
-- 🏷️ **终止错误码**：逐个添加（带真实错误码下拉建议），或一键套用推荐集合
 - 🧹 **清零计数**：需要一次显式确认
 - 🎨 **主题跟随**：只用 `--dsw-alias-*` 变量，明暗主题与后续换肤自动生效
 - ♿ **可访问性**：开关是真正的 `role="switch"` + `aria-checked`，页面不在自己组件树之外写 DOM
@@ -139,7 +139,7 @@ Harness 按 `(turn, step, provider, policyKey)` 保存重试链，并拒绝打�
 
 取消不是故障——要么这一轮被叫停，要么进程正在退出。`dsh-llm` 在 `signal.aborted || code === "ABORTED"` 这两种情况下都会给出 `aborted` 结束态，也就是说 **`ABORTED` 可能在循环自身的 signal 还没翻转时就到达本插件**。
 
-重试它等于把你刚刚取消的工作重新跑一遍，所以这条判断放在 `excludeCodes` 之前，**清空该列表也不会让它恢复**。两侧匹配都忽略大小写并去除空白，因此 `Aborted`、`ABORTED`、` aborted ` 是同一个码。
+重试它等于把你刚刚取消的工作重新跑一遍，所以这条判断是无条件的，任何配置都不会让它恢复重试。两侧匹配都忽略大小写并去除空白，因此 `Aborted`、`ABORTED`、` aborted ` 是同一个码。
 
 面板里会显式写出这条规则，不会让它看起来像某个设置被忽略了。
 
@@ -152,40 +152,26 @@ initialDelayMs: 1000
 maxDelayMs: 60000
 jitterRatio: 0.2
 retryWithoutProviderPolicy: true
-retryCodes:              # Harness 自己认定可重试的那一组
-  - EMPTY_RESPONSE
-  - RATE_LIMIT
-  - SERVER
-  - TIMEOUT
-  - TRANSPORT
-retryAllCodes: false     # true = 除终止码外全部重试
 maxRetriesPerTurn: 40    # 一轮内所有步骤合计的硬上限
-excludeCodes: []
 recordSessionEvents: true
 log: true
 markerFile: null
 ```
 
-**默认只重试 Harness 自己认定的可重试错误码。** 这份列表直接取自 `dsh-llm` 的 `DEFAULT_RETRYABLE_CODES`，不是这里自己编的：它来自真正知道每种失败含义的那一层。其余一律立刻交回上层——认证、配额、计费、上下文溢出，以及**任何适配器没能归类的错误码**。
+**任何到达本插件的失败都会重试，不做任何区分。** 这里没有错误码白名单、没有信息分类器，也没有排除列表：给错误码加命名空间的 provider（`PI_AI_ERROR`、`InferHub.ModelArts.81001.429` 这类网关码）、`Invalid Argument` 400、上下文溢出都会一视同仁地重试。唯一的拒绝是取消（`ABORTED` 或已经中止的 signal），因为重试它等于把你停掉的工作重新跑一遍。
 
-2.x 的默认正好相反，而且错得很具体、代价很高：适配器在无法归类流错误时会报一个不透明的码（`dsh-llm-pi-ai` 叫它 `PI_AI_ERROR`），而这个码同时覆盖它明确标记为不可重试的状态；于是 2.x 拿着一个永久故障、没有上限地重试，整轮永远结束不了。**一个没人认出来的错误码，不能当作「重试会有用」的依据。**
-
-另外两道闸：
+以下两道闸仍然保留，避免一个跨步骤持续存在的故障把一轮永久拖住：
 
 1. **`maxRetriesPerTurn`**（默认 40）是同一轮内所有步骤合计的硬上限。阶梯每步都会重置，没有它，一个跨步骤持续存在的故障会每步重新从第 1 次开始，无穷无尽。
-2. **`maxAttempts`** 照旧限制每个 step。
+2. **`maxAttempts`** 限制每个 step，默认 `null`（不设每步上限）。
 
-调整范围的方式：
+限制开销的方式：
 
 1. **设置 `maxAttempts`** 为正整数 —— 本插件在每个 step 重试这么多次后交回上层，效果等同于没装。
-2. **放宽范围**：`retryAllCodes: true`，或把某个具体码加进 `retryCodes`；再用 `excludeCodes` 收窄，它永远优先。
-3. **把错误码写进 `excludeCodes`。** 面板里有一键*使用推荐集合*，这些码的共同点是「重发一次仍然同样失败」：
+2. **调低 `maxRetriesPerTurn`**，限制整轮的重试次数。
+3. **设置 `autoRetry: false`**，把所有失败交回上层。
 
-   `AUTH`、`UNAUTHORIZED`、`FORBIDDEN`、`BILLING`、`QUOTA`、`ACCOUNT_QUOTA`、
-   `MISSING_CREDENTIAL`、`INVALID_CREDENTIAL`、`MODEL_NOT_FOUND`、`NO_ADAPTER`、
-   `CONTEXT_WINDOW_EXCEEDED`、`CONTEXT_OVERFLOW`、`CONTEXT_LENGTH`、`INVALID_REQUEST`
-
-   > `IMAGE_OFFLOAD_REQUIRED` **故意不在**推荐集合里：`dsh-compaction-image-offload` 会靠压缩请求来恢复它，而且注册在本插件之前；它若放弃，重试才是下一步正确动作。
+旧版本的 `retryCodes`、`retryAllCodes`、`classifyTransientFailures`、`excludeCodes` 与 `terminalCodes` 仍能从旧 profile 配置挂载，但会被忽略并打印一条移除警告；面板的配置路由会直接拒绝这些键。
 
 清空的数字字段会**回落到默认值**，而不是被当成 0（`Number(null)` 恰恰是 0，那会让延迟变忙循环、抖动变零）。
 
@@ -262,10 +248,7 @@ dsh-unlimited-retry/
 | `maxDelayMs` | number | `60000` | **单次延迟天花板，冲突时以它为准** |
 | `jitterRatio` | number | `0.2` | 每轮延迟的随机浮动比例（0–1） |
 | `retryWithoutProviderPolicy` | boolean | `true` | 适配器没发布 `retryPolicy` 时也重试 |
-| `retryCodes` | string[] | Harness 那 5 个可重试码 | 本插件会重试的错误码；其他一律交回上层 |
-| `retryAllCodes` | boolean | `false` | 除取消与终止码之外全部重试 |
 | `maxRetriesPerTurn` | number \| null | `40` | 同一轮内所有步骤合计的硬上限；`null` = 本轮不限 |
-| `excludeCodes` | string[] | `[]` | 始终终止的错误码（大小写/空白不敏感），优先于 `retryCodes` |
 | `recordSessionEvents` | boolean | `true` | 是否写入 `llm/retry` / `llm/retry-started` |
 | `log` | boolean | `true` | 是否把重试决定写进 DSH 日志 |
 | `markerFile` | string \| null | `null` | 可选：挂载探针文件路径（诊断用） |
@@ -290,7 +273,7 @@ dsh-unlimited-retry/
 npm test        # 或 node --test test/
 ```
 
-覆盖重试判定路径（委托、排除、次数上限、provider 延迟、中止、销毁、按 step 重置、1.x 旧配置键）、每个接口（状态码、`HEAD`、准入、请求体校验、未知键、推荐集合、清零确认、失败编辑器）、客户端 bundle（注册、中英键齐平与占位符校验、渲染、错误/空/只读状态、纯变量样式）、包结构（manifest、patch 字段完整性、图标、许可），以及**真实 projection 服务 + 真实 Cordis 分发器的集成测试**；其中一条用 `session-format-v3-to-v4` 的关系校验器验证「同一 turn 里两个 step 都发生重试」的真实日志。
+覆盖重试判定路径（委托、任何失败都重试、次数上限、provider 延迟、中止、销毁、按 step 重置、已移除的旧配置键）、每个接口（状态码、`HEAD`、准入、请求体校验、未知键与已移除键、清零确认、失败编辑器）、客户端 bundle（注册、中英键齐平与占位符校验、渲染、错误/空/只读状态、纯变量样式）、包结构（manifest、patch 字段完整性、图标、许可），以及**真实 projection 服务 + 真实 Cordis 分发器的集成测试**；其中一条用 `session-format-v3-to-v4` 的关系校验器验证「同一 turn 里两个 step 都发生重试」的真实日志。
 
 验证线上挂载（未认证返回 `401` 是正确的——请打开带认证参数的 GUI 看面板）：
 
@@ -311,27 +294,15 @@ Harness 0.3 的 session projection 注册表异步交付保留句柄。插件先
 
 本 fork 把 `engines.dsh` 收窄为 `^0.3.0-rc.1`，以匹配它所维护的 DSH 0.3 API 范围。宿主的预检使用 `includePrerelease: true` 匹配，因此这个预发布下界可放行 `0.3.0-rc.1` 及之后的 0.3 预发布版本（包括已在本机验证的 `0.3.0-rc.4`）；写成 `>=0.3.0` 会把它们都排除。
 - 有 `AbortSignal.any` 就用它，没有则用 controller 方案等价实现。
-- 1.x 的 `config` 仍可挂载：`terminalCodes` 按 `excludeCodes` 读取并打印一条替代提示；`retryAllCodes` 是 4.x 中仍然生效的设置，不再被忽略或误报为已移除。
+- 旧 `config` 仍可挂载：`terminalCodes`、`excludeCodes`、`retryCodes`、`retryAllCodes`、`classifyTransientFailures` 会被忽略，并打印一条点名已移除键的警告。
 - `recordSessionEvents: true` 需要已注册的 `sessionProjections` 服务；没有它时重试照常生效，但重试事件会被跳过而不是靠猜写进日志。
 - Web 面板另需 `configEditor` 与 `settings.section` 槽位；缺这些时策略照常生效，页面只是不存在或只读。
 
-### 陌生错误码是怎么判断的
+### 重试范围：不做任何区分
 
-判断依据不只是错误码。当失败的错误码不在本插件的识别范围内时，它会去读信息内容 —— 因为一个给错误码加命名空间的 provider（实测形状之一就是 `InferHub.ModelArts.81001.400`）永远匹配不上 Harness 的字面量，只靠字面量的策略在**最容易抽风的那类 provider 上会退化成「什么都不重试」**。
+插件不会读取 `failure.code` 或 `failure.message` 来决定是否重试。`PI_AI_ERROR`（pi-ai 的兜底码，包括实测的 `upstream_error: Upstream request failed`）、`InferHub.ModelArts.81001.400` 这类带命名空间的网关码、`Invalid Argument` 400、上下文溢出都会一视同仁地重试。唯一被拒绝的是 `ABORTED`（或已经中止的 signal），而且每次拒绝仍会进入面板的「交回上层」表格。
 
-| 信息里的证据 | 结论 |
-|---|---|
-| `rate limit`、`concurrency limit`、`too many requests`、`timeout`、`connection reset`、`socket hang up`、`502/503/504` | **重试** |
-| `invalid argument`、`invalid request`、`unsupported`、`context length`、`payload too large`、`unauthorized`、`quota`、`billing` | **终止** |
-| HTTP 400（408/409/425/429 除外）以及其它 4xx | **终止** |
-| HTTP 429、408、409、425 以及任何 5xx | **重试** |
-| 什么都认不出来 | **终止**，并在面板里列出来 |
-
-瞬时证据先于永久证据检查，这是故意的：网关可能把一个可恢复的情况包在 4xx 里（本机那条 `tier_limit_exceeded ... concurrency limit exceeded` 就是以通用上游错误形态到达的）；错判成终止会让本来能跑通的一轮直接失败，而错判成重试有每轮上限兜着。
-
-设 `classifyTransientFailures: false` 可以关掉它，退回纯字面量匹配。
-
-**这里没有静默。** 每一次拒绝都会进面板的「交回上层」表格，带上错误码、原因、原始信息，以及一个**「这个码也重试」**的一键按钮（点它就把该码加进 `retryCodes`）。
+旧的 `retryCodes` / `retryAllCodes` / `classifyTransientFailures` / `excludeCodes` / `terminalCodes` 设置不再有任何效果。旧 profile 配置里还有它们时会挂载并打印移除警告；面板的配置路由会把它们当作未知键拒绝。
 
 ## 本插件不碰的东西：工具调用与 MCP 调用
 
@@ -345,7 +316,14 @@ Harness 0.3 的 session projection 注册表异步交付保留句柄。插件先
 
 - **模型**一直挑那个失败的工具 —— 这是 `dsh-repeat-tool-reminder` 负责的事；
 - **MCP 服务**返回错误，在修好之前会一直返回错误；
-- 本插件只决定要不要重发**请求**，而且从 3.0.0 起只对那些「有可能恢复」的错误码这么做。
+- 本插件只决定要不要重发**请求**，并且除取消之外的所有失败都会重试。
+
+### 5.0.0
+
+**破坏性变更：重试范围重新变成无条件。** 任何到达监听器的失败都会重试；没有错误码白名单、信息分类器或排除列表。`ABORTED`（取消）是唯一的拒绝。
+
+- `retryCodes`、`retryAllCodes`、`classifyTransientFailures`、`excludeCodes`、`terminalCodes` 从配置 schema、面板与只读模型中移除。旧 profile 配置仍可挂载并打印移除警告；面板的配置路由会拒绝这些键。
+- 以前被当作 `unknown-code` 拒绝的 `PI_AI_ERROR` / `upstream request failed` 现在和其他失败一样重试。
 
 ### 4.0.1
 

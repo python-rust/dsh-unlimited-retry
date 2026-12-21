@@ -259,7 +259,7 @@ v4Test("two retrying steps in one turn write two valid V4 chains", async () => {
 it("a cancellation is declined through the real dispatcher too", async () => {
   const root = await projectionRoot();
   const app = root.extend();
-  plugin.apply(app, { initialDelayMs: 1, maxDelayMs: 2, excludeCodes: [] });
+  plugin.apply(app, { initialDelayMs: 1, maxDelayMs: 2 });
 
   const session = realishSession("integration-abort");
   assert.equal(await fire(app, session, { message: "cancelled", code: "ABORTED" }), undefined);

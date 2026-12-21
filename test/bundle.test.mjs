@@ -68,7 +68,7 @@ test("the bundled patch states every config field, because an override replaces 
   // is still checked below from a fixed list, so coverage never silently drops.
   const fields = plugin.Config === undefined
     ? ["autoRetry", "maxAttempts", "initialDelayMs", "maxDelayMs", "jitterRatio",
-       "retryWithoutProviderPolicy", "excludeCodes", "recordSessionEvents", "log", "markerFile"]
+       "retryWithoutProviderPolicy", "maxRetriesPerTurn", "recordSessionEvents", "log", "markerFile"]
     : Object.keys(plugin.Config.dict ?? {});
   if (plugin.Config === undefined) {
     t.diagnostic("no Harness schemastery available; checking the patch against the known field list");
@@ -124,11 +124,11 @@ test("the README documents the retry ladder and the unbounded default", async ()
   }
   const zh = await read("README.zh.md");
   assert.match(zh, /无限重试|重试/);
-  assert.match(zh, /excludeCodes/);
+  assert.match(zh, /maxRetriesPerTurn/);
   assert.match(zh, /maxDelayMs/);
 
   const en = await read("README.md");
-  assert.match(en, /excludeCodes/);
+  assert.match(en, /maxRetriesPerTurn/);
   assert.match(en, /maxAttempts/);
 });
 

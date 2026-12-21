@@ -1,6 +1,6 @@
 {
   "name": "dsh-unlimited-retry",
-  "version": "4.0.2",
+  "version": "5.0.0",
   "description": "Unbounded, chain-correct model-request retry for the DeepSeek Harness agent loop, with a live Settings panel.",
   "keywords": [
     "deepseek",

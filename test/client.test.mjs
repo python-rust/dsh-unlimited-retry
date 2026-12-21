@@ -197,7 +197,7 @@ test("the page renders a live snapshot without touching the DOM", async () => {
   const html = renderToStaticMarkup(React.createElement(component, props));
   assert.match(html, /Model request retry/);
   assert.match(html, /Effective retry ladder/);
-  assert.match(html, /INVALID_REQUEST/);
+  assert.match(html, /Every failed request is retried/);
   assert.match(html, /NETWORK/);
   // The page reports the unbounded budget honestly rather than inventing a cap.
   assert.match(html, /No limit/);
@@ -343,14 +343,12 @@ function sampleSnapshot() {
       maxDelayMs: 60000,
       jitterRatio: 0.2,
       retryWithoutProviderPolicy: true,
-      excludeCodes: ["INVALID_REQUEST", "AUTH"],
+      maxRetriesPerTurn: 40,
       recordSessionEvents: true,
       log: true,
     },
-    capabilities: { unlimited: true, retriesEveryCode: false, canWriteConfig: true },
+    capabilities: { unlimited: true, canWriteConfig: true },
     ladder: [{ attempt: 1, delayMs: 1000, clamped: false }, { attempt: 2, delayMs: 2000, clamped: false }],
-    recommendedExclude: ["AUTH", "QUOTA", "CONTEXT_OVERFLOW"],
-    knownFailureCodes: ["ABORTED", "RATE_LIMIT", "TIMEOUT", "TRANSPORT"],
     alwaysTerminalCodes: ["ABORTED"],
     stats: {
       totalRetries: 12,
@@ -420,7 +418,7 @@ test("the panel explains the always-terminal rule instead of hiding it", async (
   assert.match(html, /cancellation is not a fault/);
 });
 
-test("the code input offers the real Harness vocabulary as suggestions", async () => {
+test("the panel states that every failure is retried and offers no code list", async () => {
   const { exported } = await loadClient();
   const fake = fakeClientContext();
   exported.apply(fake.ctx);
@@ -438,9 +436,10 @@ test("the code input offers the real Harness vocabulary as suggestions", async (
       consecutiveFailures: 0,
     }),
   }));
-  assert.match(html, /<datalist[^>]*id="du-code-options"/);
-  assert.match(html, /value="TIMEOUT"/);
-  assert.match(html, /value="RATE_LIMIT"/);
+  assert.match(html, /Every failed request is retried/);
+  assert.doesNotMatch(html, /du-code-options/);
+  assert.doesNotMatch(html, /Retry every code/);
+  assert.doesNotMatch(html, /Read the failure message/);
 });
 
 test("clearing a numeric field does not rewrite it while typing", async () => {
