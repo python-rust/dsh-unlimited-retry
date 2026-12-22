@@ -158,7 +158,9 @@ async function loadConfigSchema() {
     // `normalize()` instead, which is stricter than a hint either way.
     jitterRatio: schemastery.number().min(0).max(1).default(0.2).description("Randomization applied to each delay, as a fraction of the nominal value."),
     retryWithoutProviderPolicy: schemastery.boolean().default(true).description("Retry even when the serving adapter published no retryPolicy."),
-    maxRetriesPerTurn: nullableCount.default(DEFAULTS.maxRetriesPerTurn).description("Hard ceiling on retries inside one turn. Empty or null means no turn ceiling."),
+    // Keep null distinct from a missing field: Schemastery's `.default()`
+    // replaces both null and undefined, while this setting uses null for no cap.
+    maxRetriesPerTurn: nullableCount.description("Hard ceiling on retries inside one turn. Empty or null means no turn ceiling."),
     recordSessionEvents: schemastery.boolean().default(true).description("Append llm/retry and llm/retry-started session events."),
     log: schemastery.boolean().default(true).description("Write retry decisions to the Harness log."),
     markerFile: nullableString.description("Optional absolute path for a one-line JSON mount probe."),
@@ -326,10 +328,12 @@ function normalize(raw) {
 
   // 0 and negatives mean "no ceiling", matching how an empty panel field is read.
   const rawTurnLimit = source.maxRetriesPerTurn;
-  const parsedTurnLimit = rawTurnLimit === null || rawTurnLimit === undefined
+  const parsedTurnLimit = rawTurnLimit === undefined
     ? DEFAULTS.maxRetriesPerTurn
-    : Math.trunc(finite(rawTurnLimit, 0));
-  const maxRetriesPerTurn = parsedTurnLimit < 1 ? null : parsedTurnLimit;
+    : rawTurnLimit === null
+      ? null
+      : Math.trunc(finite(rawTurnLimit, 0));
+  const maxRetriesPerTurn = parsedTurnLimit === null || parsedTurnLimit < 1 ? null : parsedTurnLimit;
 
   const removed = Object.keys(REMOVED_KEYS).filter((key) => Object.hasOwn(source, key));
 

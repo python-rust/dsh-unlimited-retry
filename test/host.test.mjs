@@ -164,7 +164,7 @@ const schemaSkip = plugin.Config === undefined
   : false;
 const schemaTest = (title, fn) => (schemaSkip === false ? test(title, fn) : test.skip(title, fn));
 
-schemaTest("Config is a native schemastery schema with documented defaults", () => {
+schemaTest("Config is a native schema with defaults and nullable retry limits", () => {
   assert.ok(plugin.Config, "Config must exist when schemastery is resolvable");
   assert.equal(plugin.Config[Symbol.for("schemastery")], true);
   assert.equal(typeof plugin.Config.type, "string");
@@ -176,10 +176,13 @@ schemaTest("Config is a native schemastery schema with documented defaults", () 
     maxDelayMs: 60000,
     jitterRatio: 0.2,
     retryWithoutProviderPolicy: true,
-    maxRetriesPerTurn: 40,
     recordSessionEvents: true,
     log: true,
   });
+  assert.equal(result.value.maxRetriesPerTurn, undefined, "the schema must preserve missing separately from explicit null");
+  const unlimited = plugin.Config["~standard"].validate({ maxRetriesPerTurn: null });
+  assert.equal(unlimited.issues, undefined);
+  assert.equal(unlimited.value.maxRetriesPerTurn, null, "an explicit null means no turn ceiling");
 });
 
 schemaTest("Config rejects a zero attempt limit instead of silently accepting it", () => {
@@ -412,6 +415,7 @@ test("the stats endpoint reports the live read model", async () => {
   assert.equal(body.schemaVersion, 1);
   assert.equal(body.plugin.name, "unlimited-retry");
   assert.equal(body.config.maxAttempts, null);
+  assert.equal(body.config.maxRetriesPerTurn, 40, "an omitted turn ceiling keeps its runtime default");
   assert.equal(body.capabilities.unlimited, true);
   assert.equal(body.config.retryCodes, undefined, "removed scope keys stay out of the read model");
   assert.ok(Array.isArray(body.ladder) && body.ladder.length > 0);
@@ -1287,6 +1291,31 @@ test("the turn ceiling stops a fault that survives every step", async () => {
     ["retry", "retry", "retry", "declined"],
     "three retries inside the turn, then the loop gets the failure back",
   );
+  await fake.dispose();
+});
+
+// ---------------------------------------------------------------------------
+// Explicitly cleared values remain distinct from missing settings.
+// ---------------------------------------------------------------------------
+
+test("an explicit null turn ceiling stays unlimited", async () => {
+  const fake = fakeContext();
+  plugin.apply(fake.ctx, { maxRetriesPerTurn: null, initialDelayMs: 1, maxDelayMs: 2, jitterRatio: 0 });
+
+  const projection = fake.services.get("sessionProjections");
+  const agent = fakeAgent("unbounded-turn", projection, (session, event) =>
+    fake.listeners.get("session/event")?.(session, event)).session;
+
+  const results = [];
+  for (let step = 1; step <= 41; step += 1) {
+    const payload = failurePayload("TRANSPORT", {});
+    payload.step = step;
+    payload.agent = { session: agent };
+    results.push(await fake.fire("agent/request-error", payload, async () => undefined));
+  }
+
+  assert.equal(results.length, 41);
+  assert.ok(results.every((action) => action?.kind === "retry"), "a null turn ceiling must not decline the 41st retry");
   await fake.dispose();
 });
 
