@@ -12,13 +12,18 @@
  * that route, cannot judge an unfamiliar code across providers, and holds no
  * turn-wide budget.
  *
- * This plugin registers the INNERMOST listener on `agent/request-error`. That
- * event is a waterfall and Cordis runs listeners outermost-first, so the
- * last-registered listener is the deepest one: every other recovery (the
- * provider policy executor, context-overflow compaction, image offload, any
- * other retry plugin) gets the first word, and only a failure that nobody
- * recovered reaches this plugin. With the stock 5-retry provider policy the
- * effective ladder is:
+ * This plugin registers the INNERMOST listener on `agent/request-finish`
+ * (DSH 0.4 renamed and widened `agent/request-error`: the waterfall now
+ * fires after every model-request attempt whatever its finish reason, a
+ * failed attempt carries its failure in `reason.failure`, and the serving
+ * route moved from a `provider` field to `config.provider`). Cordis runs
+ * listeners outermost-first, so the last-registered listener is the deepest
+ * one: every other recovery (the provider policy executor, context-overflow
+ * compaction, image offload, any other retry plugin) gets the first word, and
+ * only a failure that nobody recovered reaches this plugin. Finish reasons
+ * this plugin does not own — successful attempts (`stop`, `tool-calls`) or
+ * `max-tokens` — are delegated with `next()`, never answered with a retry.
+ * With the stock 5-retry provider policy the effective ladder is:
  *
  *   attempts 1..5  -> provider retryPolicy (unchanged)
  *   attempt  6..∞  -> this plugin, bounded exponential backoff with a ceiling
@@ -48,7 +53,7 @@
 /** Cordis function-plugin name; also the Loader row id used by the patch. */
 export const name = "unlimited-retry";
 
-const PLUGIN_VERSION = "5.0.0";
+const PLUGIN_VERSION = "5.1.0";
 const STATS_PATH = "/unlimited-retry/stats";
 const CONFIG_PATH = "/unlimited-retry/config";
 const RESET_PATH = "/unlimited-retry/reset";
@@ -775,9 +780,9 @@ export function apply(ctx, config) {
   /**
    * Whether the projection handle drives the chain.
    *
-   * From DSH 0.2.3 the registry returns a handle after an asynchronous
-   * registration; that handle's `stateOf` is the only supported reader. The
-   * bounded map stays in charge when registration is unavailable, and is used
+   * The registry returns a handle after an asynchronous registration; that
+   * handle's `stateOf` is the only supported reader. The bounded map stays in
+   * charge when registration is unavailable, and is used
    * only to count attempts that are not written to the session log.
    */
   let chainsRegistered = false;
@@ -802,9 +807,7 @@ export function apply(ctx, config) {
     // this plugin mounts without declaring a hard dependency on the registry.
     let projectionRegistry;
     try {
-      projectionRegistry = typeof ctx.get === "function"
-        ? ctx.get("sessionProjections")
-        : ctx.sessionProjections;
+      projectionRegistry = ctx.get("sessionProjections");
     } catch {
       projectionRegistry = undefined;
     }
@@ -1115,7 +1118,21 @@ export function apply(ctx, config) {
     if (!cfg.autoRetry) return downstream;
     if (downstream?.kind === "retry") return downstream;
 
-    const { agent, turn, step, provider, failure, signal, retryPolicy } = payload ?? {};
+    const { agent, turn, step, config, reason, signal, retryPolicy } = payload ?? {};
+    // 0.4 payload: a failed attempt (`kind` `error` or `aborted`) carries
+    // its failure in `reason.failure`; every other finish reason is an
+    // attempt the loop owns, which must be delegated — answering it with
+    // `{ kind: "retry" }` would resend successful requests without end. The
+    // serving route lives on `config.provider`, replacing the old payload
+    // `provider` field.
+    const failure = reason !== null && typeof reason === "object"
+      && (reason.kind === "error" || reason.kind === "aborted")
+      ? reason.failure
+      : undefined;
+    const provider = config !== null && typeof config === "object"
+      && typeof config.provider === "string" && config.provider.length > 0
+      ? config.provider
+      : undefined;
     // `typeof` rather than a truthiness test: a `null` payload field must be
     // rejected here, not dereferenced below. This listener sits in a waterfall
     // the agent loop awaits without a catch of its own, so throwing here would
@@ -1234,7 +1251,9 @@ export function apply(ctx, config) {
     return { kind: "retry" };
   }
 
-  const offError = ctx.on("agent/request-error", (payload, next) => {
+  // Registered last so it stays the INNERMOST listener: every other recovery
+  // gets the first word, and the loop's own untouched default is this `next()`.
+  const offFinish = ctx.on("agent/request-finish", (payload, next) => {
     if (lifetime.signal.aborted) return Promise.resolve(undefined);
     return track(recover(payload, next));
   });
@@ -1282,11 +1301,10 @@ export function apply(ctx, config) {
    * @param webCtx - a context with the `webServer` service.
    */
   function mountRoutes(webCtx) {
-    // DSH 0.2.3's WebServer owns browser admission: a route defaults to
-    // `required` and the Host's connection services decide it through
-    // `webserver/authorize`. Route handlers receive only admitted requests. The
-    // old manual `connection.requestRejection` check is gone, and with it the
-    // "no admission service" refusal that broke panel writes on a current Host.
+    // The WebServer owns browser admission: a route defaults to `required` and
+    // the Host's connection services decide it through `webserver/authorize`.
+    // Route handlers receive only admitted requests; no manual admission check
+    // is layered on here.
     webCtx.effect(() => webCtx.webServer.register({
       kind: "exact",
       path: STATS_PATH,
@@ -1382,40 +1400,27 @@ export function apply(ctx, config) {
     }), "unlimited-retry: config route");
   }
 
-  if (typeof ctx.inject === "function") {
-    // `inject` keeps this branch inactive where the service is absent: a
-    // composition with no Web server simply has no panel endpoints.
-    try {
-      ctx.inject(["webServer"], mountRoutes);
-    } catch {
-      /* no Web server in this composition */
-    }
-  }
+  // `inject` keeps this inactive where the service is absent: a composition
+  // with no Web server simply has no panel endpoints.
+  ctx.inject(["webServer"], mountRoutes);
 
   // The Settings service derives a form page for every active Loader entry.
   // This plugin ships its own panel, so declare that page instead of letting a
   // generated form compete with it. The Settings/Plugins surfaces then render
-  // `settings.section` on the bundle row, which is the 0.2.3 behavior this
-  // plugin targets.
-  if (typeof ctx.inject === "function" && ctx.fiber !== undefined) {
-    try {
-      ctx.inject(["settings"], (settingsCtx) => {
-        settingsCtx.effect(
-          () => settingsCtx.settings.configure({ auto: false }, ctx.fiber),
-          "unlimited-retry: custom settings page",
-        );
-      });
-    } catch (error) {
-      log("warn", `could not declare the custom settings page (${String(error)})`);
-    }
-  }
+  // `settings.section` on the bundle row as well.
+  ctx.inject(["settings"], (settingsCtx) => {
+    settingsCtx.effect(
+      () => settingsCtx.settings.configure({ auto: false }, ctx.fiber),
+      "unlimited-retry: custom settings page",
+    );
+  });
 
   // ---------------------------------------------------------------------
   // Teardown
   // ---------------------------------------------------------------------
   ctx.effect(() => async () => {
     try {
-      offError?.();
+      offFinish?.();
     } catch {
       /* already disposed */
     }

@@ -80,7 +80,7 @@ const skip = HARNESS === undefined
 /** Register a test, skipping the whole file when no Harness is installed. */
 const it = (title, fn) => (skip === false ? nodeTest(title, fn) : nodeTest.skip(title, fn));
 
-const { Context } = HARNESS === undefined ? {} : await import(`${HARNESS}/@deepseek-ai/cordis/lib/index.js`);
+const { Context, Service } = HARNESS === undefined ? {} : await import(`${HARNESS}/@deepseek-ai/cordis/lib/index.js`);
 const { default: projectionPlugin } = HARNESS === undefined
   ? {}
   : await import(`${HARNESS}/@deepseek-ai/dsh-session-projection/lib/index.js`);
@@ -119,23 +119,103 @@ function realishSession(id) {
     get events() {
       return events;
     },
+    // The deprecated registry reader folds through the session-data view; the
+    // double exposes the memory service's cells the same way.
+    readonlyView() {
+      return {
+        seq: session.seq,
+        getState: (key) => {
+          const read = memoryData?.byKey?.get(key);
+          if (read === undefined) return undefined;
+          return { value: read(session), meta: { seq: session.seq, error: false } };
+        },
+      };
+    },
   };
   return session;
 }
 
+/**
+ * Minimal in-memory stand-in for the `sessionData` service.
+ *
+ * DSH 0.4 moved projection state registration into `ctx.sessionData`, which a
+ * persistence plugin normally provides. These tests only need the contract the
+ * shipped projection registry consumes: `register(definition)` returns a
+ * disposer-thenable yielding a handle whose `stateOf(subject)` folds the
+ * subject's committed events and validates the folded cell with the unit's own
+ * schema — the same replay validation a persisted log gets.
+ */
+const MemorySessionDataService = HARNESS === undefined
+  ? undefined
+  : class MemorySessionDataService extends Service {
+  constructor(ctx) {
+    super(ctx, "sessionData");
+    /** Registration key -> read(subject) for every live registration. */
+    this.byKey = new Map();
+  }
+
+  register(definition) {
+    const cells = new WeakMap();
+    const read = (subject) => {
+      const cached = cells.get(subject);
+      if (cached !== undefined && cached.seq === subject.seq) return cached.value;
+      let state = definition.init();
+      const events = typeof subject.snapshotEvents === "function"
+        ? subject.snapshotEvents()
+        : Array.from(subject.events ?? []);
+      for (const event of events) state = definition.apply(state, event);
+      const value = typeof definition.stateSchema?.parse === "function"
+        ? definition.stateSchema.parse(state)
+        : state;
+      cells.set(subject, { seq: subject.seq, value });
+      return value;
+    };
+    this.byKey.set(definition.key, read);
+    const handle = {
+      stateOf: read,
+      readerFor: (subject) => () => read(subject),
+      dispose: async () => {},
+    };
+    // A plain arrow: the registry adopts this disposer with Object.assign,
+    // which cannot overwrite an async function's own `Symbol.toStringTag`.
+    const dispose = () => {
+      this.byKey.delete(definition.key);
+      return Promise.resolve();
+    };
+    return Object.assign(dispose, {
+      then: (onFulfilled, onRejected) => Promise.resolve(handle).then(onFulfilled, onRejected),
+      catch: (onRejected) => Promise.resolve(handle).catch(onRejected),
+      finally: (onFinally) => Promise.resolve(handle).finally(onFinally),
+      [Symbol.toStringTag]: "Promise",
+    });
+  }
+  };
+
+/** The sessionData double of the most recently built root; sessions read through it. */
+let memoryData;
+
 /** Mount the shipped projection service on a fresh root context. */
 async function projectionRoot() {
   const root = new Context();
+  root.plugin(MemorySessionDataService);
   root.plugin(projectionPlugin);
   await new Promise((resolve) => setTimeout(resolve, 60));
+  memoryData = root.sessionData;
   return root;
 }
 
 /** Fire one request failure through the real dispatcher. */
 function fire(app, session, failure = { message: "x", code: "TRANSPORT" }) {
   return app.waterfall(
-    "agent/request-error",
-    { agent: { session }, turn: 1, step: 1, provider: "provider", failure, signal: new AbortController().signal },
+    "agent/request-finish",
+    {
+      agent: { session },
+      turn: 1,
+      step: 1,
+      config: { provider: "provider", model: "mock" },
+      reason: { kind: failure.code === "ABORTED" ? "aborted" : "error", failure },
+      signal: new AbortController().signal,
+    },
     async () => undefined,
   );
 }
@@ -223,13 +303,13 @@ v4Test("two retrying steps in one turn write two valid V4 chains", async () => {
 
   const session = realishSession("integration-v4-chain");
   const fire = (step) => app.waterfall(
-    "agent/request-error",
+    "agent/request-finish",
     {
       agent: { session },
       turn: 1,
       step,
-      provider: "mock",
-      failure: { message: "boom", code: "TRANSPORT" },
+      config: { provider: "mock", model: "mock" },
+      reason: { kind: "error", failure: { message: "boom", code: "TRANSPORT" } },
       signal: new AbortController().signal,
     },
     async () => undefined,
@@ -274,13 +354,13 @@ it("cancelling the turn during the wait stops the retry", async () => {
   const session = realishSession("integration-cancel");
   const controller = new AbortController();
   const pending = app.waterfall(
-    "agent/request-error",
+    "agent/request-finish",
     {
       agent: { session },
       turn: 1,
       step: 1,
-      provider: "provider",
-      failure: { message: "x", code: "TRANSPORT" },
+      config: { provider: "provider", model: "mock" },
+      reason: { kind: "error", failure: { message: "x", code: "TRANSPORT" } },
       signal: controller.signal,
     },
     async () => undefined,

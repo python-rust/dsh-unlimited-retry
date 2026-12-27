@@ -67,7 +67,7 @@ function fakeContext(options = {}) {
       if (options.registrationFailure === true) {
         return Promise.reject(new Error("registration failed"));
       }
-      // 0.2.3 shape: a thenable delivering the retention handle. `stateOf` on the
+      // The shipped shape: a thenable delivering the retention handle. `stateOf` on the
       // handle is the only reader; the deprecated service-level reader is absent
       // so a regression that reaches for it fails loudly.
       const handle = {
@@ -136,14 +136,18 @@ function fakeAgent(id = "session-1", projection, emit) {
   return { id, appended, session };
 }
 
-/** One transient failure payload. */
+/** One finished failed attempt, in the 0.4 `agent/request-finish` shape. */
 function failurePayload(code = "TRANSPORT", extra = {}) {
   return {
     agent: fakeAgent("session-1", extra.projection),
     turn: 1,
     step: 1,
-    provider: "deepseek",
-    failure: { message: `boom: ${code}`, code, ...extra },
+    attemptId: 1,
+    config: { provider: "deepseek", model: "deepseek-chat" },
+    reason: {
+      kind: code === "ABORTED" ? "aborted" : "error",
+      failure: { message: `boom: ${code}`, code, ...extra },
+    },
     retryPolicy: undefined,
     signal: new AbortController().signal,
   };
@@ -194,7 +198,7 @@ test("a failure nobody recovered is retried", async () => {
   const fake = fakeContext();
   plugin.apply(fake.ctx, { initialDelayMs: 1, maxDelayMs: 2 });
 
-  const action = await fake.fire("agent/request-error", failurePayload(), async () => undefined);
+  const action = await fake.fire("agent/request-finish", failurePayload(), async () => undefined);
   assert.deepEqual(action, { kind: "retry" });
   await fake.dispose();
 });
@@ -203,7 +207,7 @@ test("a downstream recovery keeps ownership", async () => {
   const fake = fakeContext();
   plugin.apply(fake.ctx, { initialDelayMs: 1, maxDelayMs: 2 });
 
-  const action = await fake.fire("agent/request-error", failurePayload(), async () => ({ kind: "retry" }));
+  const action = await fake.fire("agent/request-finish", failurePayload(), async () => ({ kind: "retry" }));
   assert.deepEqual(action, { kind: "retry" });
   // It delegated instead of waiting on its own schedule.
   await fake.dispose();
@@ -213,7 +217,7 @@ test("autoRetry:false leaves failures terminal", async () => {
   const fake = fakeContext();
   plugin.apply(fake.ctx, { autoRetry: false });
 
-  const action = await fake.fire("agent/request-error", failurePayload(), async () => undefined);
+  const action = await fake.fire("agent/request-finish", failurePayload(), async () => undefined);
   assert.equal(action, undefined);
   await fake.dispose();
 });
@@ -223,7 +227,7 @@ test("removed excludeCodes config no longer stops a retry", async () => {
   plugin.apply(fake.ctx, { excludeCodes: ["AUTH"], initialDelayMs: 1, maxDelayMs: 2 });
 
   const payload = failurePayload("AUTH");
-  const action = await fake.fire("agent/request-error", payload, async () => undefined);
+  const action = await fake.fire("agent/request-finish", payload, async () => undefined);
   assert.deepEqual(action, { kind: "retry" });
   assert.equal(payload.agent.appended.length, 2, "the retry is scheduled and started");
   await fake.dispose();
@@ -234,7 +238,7 @@ test("durable events bracket the wait in the documented order", async () => {
   plugin.apply(fake.ctx, { initialDelayMs: 1, maxDelayMs: 2 });
 
   const payload = failurePayload("RATE_LIMIT");
-  const action = await fake.fire("agent/request-error", payload, async () => undefined);
+  const action = await fake.fire("agent/request-finish", payload, async () => undefined);
   assert.deepEqual(action, { kind: "retry" });
 
   const types = payload.agent.appended.map((entry) => entry.type);
@@ -254,7 +258,7 @@ test("recordSessionEvents:false writes no session events", async () => {
   plugin.apply(fake.ctx, { recordSessionEvents: false, initialDelayMs: 1, maxDelayMs: 2 });
 
   const payload = failurePayload();
-  const action = await fake.fire("agent/request-error", payload, async () => undefined);
+  const action = await fake.fire("agent/request-finish", payload, async () => undefined);
   assert.deepEqual(action, { kind: "retry" });
   assert.equal(payload.agent.appended.length, 0);
   await fake.dispose();
@@ -265,7 +269,7 @@ test("a provider-requested delay is honoured but clamped by maxDelayMs", async (
   plugin.apply(fake.ctx, { initialDelayMs: 1, maxDelayMs: 5, jitterRatio: 0 });
 
   const payload = failurePayload("RATE_LIMIT", { providerRetryAfterMs: 60_000 });
-  const action = await fake.fire("agent/request-error", payload, async () => undefined);
+  const action = await fake.fire("agent/request-finish", payload, async () => undefined);
   assert.deepEqual(action, { kind: "retry" });
   assert.equal(payload.agent.appended[0].data.delayMs, 5, "the provider hint cannot exceed the ceiling");
   await fake.dispose();
@@ -281,9 +285,9 @@ test("maxAttempts bounds this plugin and then delegates", async () => {
     agent,
   });
 
-  assert.deepEqual(await fake.fire("agent/request-error", payload(), async () => undefined), { kind: "retry" });
-  assert.deepEqual(await fake.fire("agent/request-error", payload(), async () => undefined), { kind: "retry" });
-  assert.equal(await fake.fire("agent/request-error", payload(), async () => undefined), undefined);
+  assert.deepEqual(await fake.fire("agent/request-finish", payload(), async () => undefined), { kind: "retry" });
+  assert.deepEqual(await fake.fire("agent/request-finish", payload(), async () => undefined), { kind: "retry" });
+  assert.equal(await fake.fire("agent/request-finish", payload(), async () => undefined), undefined);
   await fake.dispose();
 });
 
@@ -293,7 +297,7 @@ test("an aborted turn cancels the wait and never reports a retry", async () => {
 
   const controller = new AbortController();
   const payload = { ...failurePayload(), signal: controller.signal };
-  const pending = fake.fire("agent/request-error", payload, async () => undefined);
+  const pending = fake.fire("agent/request-finish", payload, async () => undefined);
   setTimeout(() => controller.abort(), 10);
 
   const action = await pending;
@@ -307,7 +311,7 @@ test("retryWithoutProviderPolicy:false skips failures with no policy", async () 
   const fake = fakeContext();
   plugin.apply(fake.ctx, { retryWithoutProviderPolicy: false, initialDelayMs: 1, maxDelayMs: 2 });
 
-  const action = await fake.fire("agent/request-error", failurePayload(), async () => undefined);
+  const action = await fake.fire("agent/request-finish", failurePayload(), async () => undefined);
   assert.equal(action, undefined);
   await fake.dispose();
 });
@@ -319,13 +323,13 @@ test("a new step restarts the ladder instead of continuing at the ceiling", asyn
   const projection = fake.services.get("sessionProjections");
   const emit = (session, event) => fake.listeners.get("session/event")?.(session, event);
   const agent = fakeAgent("session-1", projection, emit);
-  await fake.fire("agent/request-error", { ...failurePayload(), agent }, async () => undefined);
-  await fake.fire("agent/request-error", { ...failurePayload(), agent }, async () => undefined);
+  await fake.fire("agent/request-finish", { ...failurePayload(), agent }, async () => undefined);
+  await fake.fire("agent/request-finish", { ...failurePayload(), agent }, async () => undefined);
   assert.equal(agent.appended.at(-1).data.retry, 2);
 
   // A new step begins: the recorded boundary resets the folded ladder.
   agent.session.append("step/start", { turn: 2, step: 1 });
-  await fake.fire("agent/request-error", { ...failurePayload(), agent }, async () => undefined);
+  await fake.fire("agent/request-finish", { ...failurePayload(), agent }, async () => undefined);
   assert.equal(agent.appended.at(-1).data.retry, 1, "attempt numbering restarts per step");
   await fake.dispose();
 });
@@ -363,7 +367,7 @@ test("removed retry-scope config keys are ignored and reported", async () => {
   assert.ok(warnings.some((line) => line.includes("retryCodes was removed in 5.0.0")));
   assert.ok(warnings.some((line) => line.includes("classifyTransientFailures was removed in 5.0.0")));
 
-  const action = await fake.fire("agent/request-error", failurePayload("AUTH"), async () => undefined);
+  const action = await fake.fire("agent/request-finish", failurePayload("AUTH"), async () => undefined);
   assert.deepEqual(action, { kind: "retry" }, "the removed keys no longer narrow the scope");
   await fake.dispose();
 });
@@ -373,7 +377,7 @@ test("dispose aborts in-flight recovery and stops retrying", async () => {
   plugin.apply(fake.ctx, { initialDelayMs: 5_000, maxDelayMs: 5_000, jitterRatio: 0 });
 
   const payload = failurePayload();
-  const pending = fake.fire("agent/request-error", payload, async () => undefined);
+  const pending = fake.fire("agent/request-finish", payload, async () => undefined);
 
   // Wait until the scheduled record has landed, so the test observes an actual
   // in-flight wait rather than racing the listener's first await.
@@ -449,7 +453,7 @@ test("every panel route declares the Host-owned browser admission", async () => 
   });
   plugin.apply(fake.ctx, {});
 
-  // DSH 0.2.3 admits a route before its handler through webserver/authorize.
+  // The shipped WebServer admits a route before its handler through webserver/authorize.
   // The handler must not re-check a removed `connection.requestRejection`: doing
   // that refused every panel write with "no admission service".
   for (const pathname of ["/unlimited-retry/stats", "/unlimited-retry/config", "/unlimited-retry/reset"]) {
@@ -595,7 +599,7 @@ test("reset clears the counters it is asked to clear", async () => {
   plugin.apply(fake.ctx, { initialDelayMs: 1, maxDelayMs: 2 });
 
   // Produce one counted retry, so a reset has something observable to clear.
-  await fake.fire("agent/request-error", failurePayload(), async () => undefined);
+  await fake.fire("agent/request-finish", failurePayload(), async () => undefined);
   const before = captureResponse();
   routes.get("/unlimited-retry/stats").handler(fakeRequest("GET"), before.res);
   assert.ok(JSON.parse(before.text()).stats.totalRetries >= 1);
@@ -663,7 +667,7 @@ test("an oversized config body is refused with 413", async () => {
 test("counters survive a plugin reload", async () => {
   const first = fakeContext();
   plugin.apply(first.ctx, { initialDelayMs: 1, maxDelayMs: 2 });
-  await first.fire("agent/request-error", failurePayload(), async () => undefined);
+  await first.fire("agent/request-finish", failurePayload(), async () => undefined);
   await first.dispose();
 
   // A second mount in the same process reads the same shared counters.
@@ -727,7 +731,7 @@ test("a cancelled request is never retried", async () => {
   plugin.apply(fake.ctx, { maxAttempts: null, initialDelayMs: 1, maxDelayMs: 2 });
 
   const payload = failurePayload("ABORTED");
-  const action = await fake.fire("agent/request-error", payload, async () => undefined);
+  const action = await fake.fire("agent/request-finish", payload, async () => undefined);
   assert.equal(action, undefined, "a cancellation must not be retried");
   assert.equal(payload.agent.appended.length, 0, "and must not be reported as a retry");
   await fake.dispose();
@@ -739,7 +743,7 @@ test("the cancellation guard ignores case and surrounding whitespace", async () 
 
   for (const spelling of ["ABORTED", "aborted", "Aborted", " ABORTED ", "\taborted\n"]) {
     const action = await fake.fire(
-      "agent/request-error",
+      "agent/request-finish",
       failurePayload(spelling),
       async () => undefined,
     );
@@ -752,7 +756,7 @@ test("a code merely starting with ABORT is not treated as a cancellation", async
   const fake = fakeContext();
   plugin.apply(fake.ctx, { initialDelayMs: 1, maxDelayMs: 2 });
 
-  const action = await fake.fire("agent/request-error", failurePayload("ABORT_WATCHDOG_EXPIRED"), async () => undefined);
+  const action = await fake.fire("agent/request-finish", failurePayload("ABORT_WATCHDOG_EXPIRED"), async () => undefined);
   assert.deepEqual(action, { kind: "retry" }, "the guard is an exact match, not a prefix test");
   await fake.dispose();
 });
@@ -761,7 +765,7 @@ test("a failure whose message looks permanent is still retried", async () => {
   const fake = fakeContext();
   plugin.apply(fake.ctx, { initialDelayMs: 1, maxDelayMs: 2 });
 
-  const action = await fake.fire("agent/request-error", failurePayload("AUTH", {
+  const action = await fake.fire("agent/request-finish", failurePayload("AUTH", {
     message: "unauthorized: invalid api key",
   }), async () => undefined);
   assert.deepEqual(action, { kind: "retry" }, "no code or message is classified as terminal");
@@ -784,7 +788,7 @@ test("a cancelled request is counted as terminal, not as a silent no-op", async 
   const terminalFor = (stats, code) => stats.terminalSeen.find((row) => row.code === code)?.count ?? 0;
 
   const before = read();
-  await fake.fire("agent/request-error", failurePayload("aborted"), async () => undefined);
+  await fake.fire("agent/request-finish", failurePayload("aborted"), async () => undefined);
   const after = read();
 
   assert.equal(after.totalRetries, before.totalRetries, "a cancellation performs no retry");
@@ -803,9 +807,9 @@ test("a submission with no usable session identity keeps one stable ladder", asy
   const projection = fake.services.get("sessionProjections");
   const session = { append(type, data) { projection.fold(session, { type, data }); } };
   const payload = { ...failurePayload(), agent: { session } };
-  assert.deepEqual(await fake.fire("agent/request-error", payload, async () => undefined), { kind: "retry" });
-  assert.deepEqual(await fake.fire("agent/request-error", payload, async () => undefined), { kind: "retry" });
-  assert.equal(await fake.fire("agent/request-error", payload, async () => undefined), undefined);
+  assert.deepEqual(await fake.fire("agent/request-finish", payload, async () => undefined), { kind: "retry" });
+  assert.deepEqual(await fake.fire("agent/request-finish", payload, async () => undefined), { kind: "retry" });
+  assert.equal(await fake.fire("agent/request-finish", payload, async () => undefined), undefined);
   await fake.dispose();
 });
 
@@ -828,7 +832,7 @@ test("the ladder resets per step even with session events turned off", async () 
   });
 
   const agent = fakeAgent("session-1");
-  const fire = () => fake.fire("agent/request-error", { ...failurePayload(), agent }, async () => undefined);
+  const fire = () => fake.fire("agent/request-finish", { ...failurePayload(), agent }, async () => undefined);
 
   assert.deepEqual(await fire(), { kind: "retry" });
   assert.deepEqual(await fire(), { kind: "retry" });
@@ -858,7 +862,7 @@ test("ladders do not accumulate one entry per session", async () => {
   for (let index = 0; index < 400; index += 1) {
     const agent = fakeAgent(`session-${index}`);
     const action = await fake.fire(
-      "agent/request-error",
+      "agent/request-finish",
       { ...failurePayload(), agent, signal: new AbortController().signal },
       async () => undefined,
     );
@@ -873,7 +877,7 @@ test("concurrent waits in one step each get their own attempt number", async () 
 
   const projection = fake.services.get("sessionProjections");
   const agent = fakeAgent("session-1", projection);
-  const fire = () => fake.fire("agent/request-error", { ...failurePayload(), agent }, async () => undefined);
+  const fire = () => fake.fire("agent/request-finish", { ...failurePayload(), agent }, async () => undefined);
 
   const [first, second] = await Promise.all([fire(), fire()]);
   assert.deepEqual(first, { kind: "retry" });
@@ -906,23 +910,43 @@ test("a malformed failure is delegated, never thrown from the waterfall", async 
     null,
     undefined,
     {},
-    { agent: { session }, failure: null, signal },
-    { agent: { session }, failure: "boom", signal },
-    { agent: { session }, failure: 42, signal },
-    { agent: null, failure: { code: "TRANSPORT" }, signal },
-    { agent: "not-an-agent", failure: { code: "TRANSPORT" }, signal },
-    { agent: { session }, failure: { message: "x", code: 42 }, signal },
-    { agent: { session }, failure: { message: "x", code: "" }, signal },
-    { agent: { session }, failure: { message: "x", code: "TRANSPORT" } },
-    { agent: { session }, failure: { message: "x", code: "TRANSPORT" }, signal: null },
+    { agent: { session }, reason: null, signal },
+    { agent: { session }, reason: "boom", signal },
+    { agent: { session }, reason: 42, signal },
+    { agent: { session }, reason: { kind: "error" }, signal },
+    { agent: { session }, reason: { kind: "error", failure: null }, signal },
+    { agent: { session }, reason: { kind: "aborted", failure: "boom" }, signal },
+    { agent: null, reason: { kind: "error", failure: { code: "TRANSPORT" } }, signal },
+    { agent: "not-an-agent", reason: { kind: "error", failure: { code: "TRANSPORT" } }, signal },
+    { agent: { session }, reason: { kind: "error", failure: { message: "x", code: 42 } }, signal },
+    { agent: { session }, reason: { kind: "error", failure: { message: "x", code: "" } }, signal },
+    { agent: { session }, reason: { kind: "error", failure: { message: "x", code: "TRANSPORT" } } },
+    { agent: { session }, reason: { kind: "error", failure: { message: "x", code: "TRANSPORT" } }, signal: null },
+    { agent: { session }, config: null, reason: { kind: "error", failure: { message: "x", code: "TRANSPORT" } }, signal },
   ];
 
   for (const payload of hostile) {
-    const action = await fake.fire("agent/request-error", payload, async () => undefined);
+    const action = await fake.fire("agent/request-finish", payload, async () => undefined);
     assert.ok(
       action === undefined || action?.kind === "retry",
       `payload ${JSON.stringify(payload)} produced ${JSON.stringify(action)}`,
     );
+  }
+  await fake.dispose();
+});
+
+test("a finished attempt that did not fail is delegated, never resent", async () => {
+  const fake = fakeContext();
+  plugin.apply(fake.ctx, { initialDelayMs: 1, maxDelayMs: 2 });
+
+  // `agent/request-finish` fires for every attempt. Answering a success with
+  // `{ kind: "retry" }` would discard and resend it without end, so every
+  // reason this plugin does not own must come back as the delegated decision.
+  for (const reason of [{ kind: "stop" }, { kind: "tool-calls" }, { kind: "max-tokens", maxTokens: 4096 }]) {
+    const payload = { ...failurePayload(), reason };
+    const action = await fake.fire("agent/request-finish", payload, async () => undefined);
+    assert.equal(action, undefined, `${reason.kind} must be delegated, not retried`);
+    assert.equal(payload.agent.appended.length, 0, "and no retry event is recorded");
   }
   await fake.dispose();
 });
@@ -933,7 +957,7 @@ test("an absurd provider delay cannot escape the ceiling", async () => {
 
   for (const providerRetryAfterMs of [1e15, Number.MAX_SAFE_INTEGER, Number.POSITIVE_INFINITY, -5, Number.NaN]) {
     const payload = failurePayload("RATE_LIMIT", { providerRetryAfterMs });
-    const action = await fake.fire("agent/request-error", payload, async () => undefined);
+    const action = await fake.fire("agent/request-finish", payload, async () => undefined);
     assert.deepEqual(action, { kind: "retry" });
     const recorded = payload.agent.appended[0].data.delayMs;
     assert.ok(
@@ -992,7 +1016,7 @@ test("maxDelayMs wins a conflict with an oversized initialDelayMs", async () => 
   plugin.apply(fake.ctx, { initialDelayMs: 90_000, maxDelayMs: 10, jitterRatio: 0 });
 
   const payload = failurePayload();
-  const action = await fake.fire("agent/request-error", payload, async () => undefined);
+  const action = await fake.fire("agent/request-finish", payload, async () => undefined);
   assert.deepEqual(action, { kind: "retry" });
   assert.ok(
     payload.agent.appended[0].data.delayMs <= 10,
@@ -1007,7 +1031,7 @@ test("every delay stays within the ceiling across a full ladder", async () => {
 
   const payload = failurePayload();
   for (let attempt = 0; attempt < 6; attempt += 1) {
-    await fake.fire("agent/request-error", payload, async () => undefined);
+    await fake.fire("agent/request-finish", payload, async () => undefined);
   }
   const delays = payload.agent.appended
     .filter((entry) => entry.type === "llm/retry")
@@ -1026,7 +1050,7 @@ test("a cleared numeric field falls back to its default instead of zero", async 
   plugin.apply(fake.ctx, { initialDelayMs: null, maxDelayMs: "", jitterRatio: false });
 
   const payload = failurePayload();
-  const action = await fake.fire("agent/request-error", payload, async () => undefined);
+  const action = await fake.fire("agent/request-finish", payload, async () => undefined);
   assert.deepEqual(action, { kind: "retry" });
   const delay = payload.agent.appended[0].data.delayMs;
   // Default initial delay is 1000 with 20% jitter, so anything in the hundreds.
@@ -1037,7 +1061,7 @@ test("a cleared numeric field falls back to its default instead of zero", async 
 // ---------------------------------------------------------------------------
 // Projection reader and retry-chain identity.
 //
-// DSH 0.2.3 returns one handle from `register`, and the Session format keys one
+// The shipped registry returns one handle from `register`, and the Session format keys one
 // retry chain by (turn, step, provider, policyKey). A new step must therefore
 // start at attempt 1 with a fresh retryId; keeping the earlier identity writes a
 // log the loader later refuses to open (issue #1).
@@ -1052,7 +1076,7 @@ test("the registry handle drives the ladder, and a new step mints a fresh chain"
   const agent = fakeAgent("handle-1", projection, emit);
 
   const pass = (step) => fake.fire(
-    "agent/request-error",
+    "agent/request-finish",
     { ...failurePayload(), agent, turn: 1, step },
     async () => undefined,
   );
@@ -1083,8 +1107,8 @@ test("a provider change inside one step starts a new chain", async () => {
   const projection = fake.services.get("sessionProjections");
   const agent = fakeAgent("provider-chain", projection);
   const fire = (provider) => fake.fire(
-    "agent/request-error",
-    { ...failurePayload(), agent, provider },
+    "agent/request-finish",
+    { ...failurePayload(), agent, config: { provider, model: "mock" } },
     async () => undefined,
   );
 
@@ -1123,7 +1147,7 @@ test("an unavailable registry still retries, but writes no unprovable retry even
 
   const agent = fakeAgent("unregistered-1");
   const fire = () => fake.fire(
-    "agent/request-error",
+    "agent/request-finish",
     { ...failurePayload(), agent },
     async () => undefined,
   );
@@ -1173,7 +1197,7 @@ test("a staggered second wait keeps the session counted while it is still waitin
   const projection = fake.services.get("sessionProjections");
   const emit = (session, event) => fake.listeners.get("session/event")?.(session, event);
   const agent = fakeAgent("staggered", projection, emit);
-  const fire = () => fake.fire("agent/request-error", { ...failurePayload(), agent }, async () => undefined);
+  const fire = () => fake.fire("agent/request-finish", { ...failurePayload(), agent }, async () => undefined);
 
   const first = fire();
   await new Promise((resolve) => setTimeout(resolve, 20));
@@ -1195,7 +1219,7 @@ test("records stay internally consistent with the counters", async () => {
   const projection = fake.services.get("sessionProjections");
   const emit = (session, event) => fake.listeners.get("session/event")?.(session, event);
   const agent = fakeAgent("consistent", projection, emit);
-  const fire = () => fake.fire("agent/request-error", { ...failurePayload(), agent }, async () => undefined);
+  const fire = () => fake.fire("agent/request-finish", { ...failurePayload(), agent }, async () => undefined);
 
   const before = readStats();
   for (let index = 0; index < 3; index += 1) await fire();
@@ -1229,7 +1253,7 @@ test("an adapter code the Harness calls non-retryable is retried", async () => {
 
   // The observed failure: pi-ai reports `upstream request failed` as
   // PI_AI_ERROR, which both dsh-llm-retry and the old classifier declined.
-  const action = await fake.fire("agent/request-error", failurePayload("PI_AI_ERROR", {
+  const action = await fake.fire("agent/request-finish", failurePayload("PI_AI_ERROR", {
     message: "upstream_error: Upstream request failed",
   }), async () => undefined);
   assert.deepEqual(action, { kind: "retry" });
@@ -1243,7 +1267,7 @@ test("an unclassified code is retried, not declined", async () => {
   });
   plugin.apply(fake.ctx, { initialDelayMs: 1, maxDelayMs: 2 });
 
-  const action = await fake.fire("agent/request-error", failurePayload("SOMETHING_NEW"), async () => undefined);
+  const action = await fake.fire("agent/request-finish", failurePayload("SOMETHING_NEW"), async () => undefined);
   assert.deepEqual(action, { kind: "retry" });
 
   const response = captureResponse();
@@ -1260,7 +1284,7 @@ test("removed excludeCodes no longer wins over a retryable failure", async () =>
   const fake = fakeContext();
   plugin.apply(fake.ctx, { excludeCodes: ["TRANSPORT"], initialDelayMs: 1, maxDelayMs: 2 });
 
-  const action = await fake.fire("agent/request-error", failurePayload("TRANSPORT"), async () => undefined);
+  const action = await fake.fire("agent/request-finish", failurePayload("TRANSPORT"), async () => undefined);
   assert.deepEqual(action, { kind: "retry" }, "the removed exclusion list is ignored");
   await fake.dispose();
 });
@@ -1283,7 +1307,7 @@ test("the turn ceiling stops a fault that survives every step", async () => {
     const payload = failurePayload("TRANSPORT", {});
     payload.step = step;
     payload.agent = { session: agent };
-    results.push(await fake.fire("agent/request-error", payload, async () => undefined));
+    results.push(await fake.fire("agent/request-finish", payload, async () => undefined));
   }
 
   assert.deepEqual(
@@ -1311,7 +1335,7 @@ test("an explicit null turn ceiling stays unlimited", async () => {
     const payload = failurePayload("TRANSPORT", {});
     payload.step = step;
     payload.agent = { session: agent };
-    results.push(await fake.fire("agent/request-error", payload, async () => undefined));
+    results.push(await fake.fire("agent/request-finish", payload, async () => undefined));
   }
 
   assert.equal(results.length, 41);
@@ -1327,7 +1351,7 @@ test("the observed CodeArts 400 is retried too", async () => {
   const fake = fakeContext();
   plugin.apply(fake.ctx, { initialDelayMs: 1, maxDelayMs: 2 });
 
-  const action = await fake.fire("agent/request-error", failurePayload("InferHub.ModelArts.81001.400", {
+  const action = await fake.fire("agent/request-finish", failurePayload("InferHub.ModelArts.81001.400", {
     message: "CodeArts: Invalid Argument (InferHub.ModelArts.81001.400)",
   }), async () => undefined);
 
@@ -1340,7 +1364,7 @@ test("a namespaced transient failure is retried even though its code is unknown"
   plugin.apply(fake.ctx, { initialDelayMs: 1, maxDelayMs: 2 });
 
   // Same provider, same code shape, different meaning: 429 is throttling.
-  const action = await fake.fire("agent/request-error", failurePayload("InferHub.ModelArts.81001.429", {
+  const action = await fake.fire("agent/request-finish", failurePayload("InferHub.ModelArts.81001.429", {
     message: "CodeArts: Too Many Requests (InferHub.ModelArts.81001.429)",
   }), async () => undefined);
 
@@ -1352,7 +1376,7 @@ test("a concurrency limit wrapped in a generic upstream error still retries", as
   const fake = fakeContext();
   plugin.apply(fake.ctx, { initialDelayMs: 1, maxDelayMs: 2 });
 
-  const action = await fake.fire("agent/request-error", failurePayload("PI_AI_ERROR", {
+  const action = await fake.fire("agent/request-finish", failurePayload("PI_AI_ERROR", {
     message: "Open Design: [code=tier_limit_exceeded] membership concurrency limit exceeded: 11/10",
   }), async () => undefined);
 
@@ -1364,7 +1388,7 @@ test("context overflow is retried too", async () => {
   const fake = fakeContext();
   plugin.apply(fake.ctx, { initialDelayMs: 1, maxDelayMs: 2 });
 
-  const action = await fake.fire("agent/request-error", failurePayload("vendor.400", {
+  const action = await fake.fire("agent/request-finish", failurePayload("vendor.400", {
     message: "maximum context length is 128000 tokens",
   }), async () => undefined);
 
@@ -1388,9 +1412,9 @@ test("the only recorded decline is a cancellation", async () => {
   };
   const before = readDeclines().length;
 
-  const retried = await fake.fire("agent/request-error", failurePayload("SOMETHING_NEW"), async () => undefined);
+  const retried = await fake.fire("agent/request-finish", failurePayload("SOMETHING_NEW"), async () => undefined);
   assert.deepEqual(retried, { kind: "retry" });
-  const cancelled = await fake.fire("agent/request-error", failurePayload("ABORTED"), async () => undefined);
+  const cancelled = await fake.fire("agent/request-finish", failurePayload("ABORTED"), async () => undefined);
   assert.equal(cancelled, undefined);
 
   const fresh = readDeclines().slice(0, readDeclines().length - before);
@@ -1408,7 +1432,7 @@ test("removed classifyTransientFailures:false cannot narrow the scope", async ()
   const fake = fakeContext();
   plugin.apply(fake.ctx, { classifyTransientFailures: false, initialDelayMs: 1, maxDelayMs: 2 });
 
-  const action = await fake.fire("agent/request-error", failurePayload("PI_AI_ERROR", {
+  const action = await fake.fire("agent/request-finish", failurePayload("PI_AI_ERROR", {
     message: "membership concurrency limit exceeded",
   }), async () => undefined);
 

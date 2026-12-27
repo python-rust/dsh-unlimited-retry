@@ -171,21 +171,22 @@ test("the manifest declares the DSH range the host enforces", async () => {
   assert.equal(typeof range, "string", "engines.dsh is what the host's compatibility preflight reads");
 
   const semver = (await import("node:module")).createRequire(import.meta.url)("semver");
-  // This fork targets the DSH 0.3 prereleases; the declared lower bound and the
-  // runtime this copy is verified against must both satisfy the range.
-  for (const runtime of ["0.3.0-rc.1", "0.3.0-rc.4", "0.3.0", "0.3.1"]) {
+  // This fork targets DSH 0.4; the declared lower bound and the runtime this
+  // copy is verified against must both satisfy the range.
+  for (const runtime of ["0.4.0-rc.1", "0.4.0", "0.4.1"]) {
     assert.ok(
       semver.satisfies(runtime, range, { includePrerelease: true }),
       `${runtime} must satisfy engines.dsh ${range}`,
     );
   }
-  // The 0.3 fork must not claim the 0.2.x contracts it replaced.
+  // The 0.4 fork must not claim the 0.3 contracts it replaced.
   assert.ok(
-    !semver.satisfies("0.2.3", range, { includePrerelease: true }),
-    "0.2.3 must be outside engines.dsh in the 0.3 fork",
+    !semver.satisfies("0.3.1", range, { includePrerelease: true }),
+    "0.3.1 must be outside engines.dsh in the 0.4 fork",
   );
-  // A future major must not be silently claimed.
-  assert.ok(!semver.satisfies("0.4.0-rc.1", range, { includePrerelease: true }));
+  assert.ok(!semver.satisfies("0.3.0-rc.4", range, { includePrerelease: true }));
+  // A future minor must not be silently claimed.
+  assert.ok(!semver.satisfies("0.5.0", range, { includePrerelease: true }));
 });
 
 test("PLUGIN_VERSION matches the manifest version", async () => {

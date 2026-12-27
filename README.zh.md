@@ -6,7 +6,7 @@
 [![npm](https://img.shields.io/npm/v/dsh-unlimited-retry.svg)](https://www.npmjs.com/package/dsh-unlimited-retry)
 [![license](https://img.shields.io/github/license/xalor888/dsh-unlimited-retry.svg)](LICENSE)
 [![node](https://img.shields.io/node/v/dsh-unlimited-retry.svg)](package.json)
-[![dsh](https://img.shields.io/badge/dsh-%5E0.3.0--rc.1-8a2be2.svg)](#兼容性)
+[![dsh](https://img.shields.io/badge/dsh-%5E0.4.0--rc.1-8a2be2.svg)](#兼容性)
 
 DeepSeek Harness（DSH）的**无限模型请求重试**插件，附带一个实时设置面板。
 
@@ -57,7 +57,7 @@ error: profile "desktop" is managed exclusively by the Electron application
 
 DSH 自带的 `@deepseek-ai/dsh-llm-retry` 只负责**执行**重试，真正的预算在每家 provider 适配器的 `retryPolicy` 上。它默认的 `mode: "normal"` 在 `maxRetries`（本构建是 5）之后就把决定权交出去，于是 step 失败、turn 以错误结束、整轮运行终止。`mode: "always"` 会按该 provider 自己的延迟上限重试这一路上的每个失败，但它仍然只作用于单个 provider，也没有整轮预算。
 
-本插件在所有恢复层**之后**再加一层。`agent/request-error` 是 waterfall 事件，Cordis 从最外层开始依次调用，所以**最后注册的监听器在最内层**：其他所有恢复先决定，只有没人接手的失败才会落到这里。
+本插件在所有恢复层**之后**再加一层。`agent/request-finish`（DSH 0.4 中由 `agent/request-error` 改名并扩展而来）是 waterfall 事件，Cordis 从最外层开始依次调用，所以**最后注册的监听器在最内层**：其他所有恢复先决定，只有没人接手的失败才会落到这里。
 
 ## 实际重试顺序
 
@@ -83,7 +83,7 @@ DSH 自带的 `@deepseek-ai/dsh-llm-retry` 只负责**执行**重试，真正的
 | DSH Web 界面 | ✅ | `dsh.client` 面板 |
 | 官方桌面客户端（Electron） | ✅ | 桌面 profile = Web 模板，加载同一 Web UI |
 | **`ABORTED`（你主动取消）** | ❌ 设计上永不重试 | 取消不是故障 |
-| provider 适配器没接纳的请求 | ❌ 到不了这里 | 不产生 `agent/request-error` |
+| provider 适配器没接纳的请求 | ❌ 到不了这里 | 不产生失败的 `agent/request-finish` |
 | agent 循环拿到 turn 之前的失败 | ❌ 到不了这里 | 同上 |
 
 ## 特性
@@ -129,7 +129,7 @@ Harness 按 `(turn, step, provider, policyKey)` 保存重试链，并拒绝打�
 - 📈 **分布**：按错误码、按 provider，以及主动放弃的次数
 - 🕒 **最近重试**：第几次、错误码、provider、延迟、时间（相对显示）
 - ⚙️ **策略编辑**：开关与数字直接经 `configEditor` 写回 profile 补丁层，重启仍生效，并热重载宿主端
-- 🗂️ **插件页也能打开**：在 DSH 0.2.3 上宿主会声明这是它自己的设置页，因此同一块面板也会出现在插件页该 bundle 的行上，不需要维护第二份页面
+- 🗂️ **插件页也能打开**：宿主会声明这是它自己的设置页，因此同一块面板也会出现在插件页该 bundle 的行上，不需要维护第二份页面
 - 🧹 **清零计数**：需要一次显式确认
 - 🎨 **主题跟随**：只用 `--dsw-alias-*` 变量，明暗主题与后续换肤自动生效
 - ♿ **可访问性**：开关是真正的 `role="switch"` + `aria-checked`，页面不在自己组件树之外写 DOM
@@ -255,7 +255,7 @@ dsh-unlimited-retry/
 
 ## HTTP 接口
 
-宿主端新增三个路由，每个都声明 `auth: "required"`；DSH 0.2.3 的 WebServer 在进入处理函数前通过 `webserver/authorize` 完成准入，所以未认证的浏览器请求得到 `401`，来源不可信的请求得到 `403`。处理函数自身不再做准入检查。
+宿主端新增三个路由，每个都声明 `auth: "required"`；WebServer 在进入处理函数前通过 `webserver/authorize` 完成准入，所以未认证的浏览器请求得到 `401`，来源不可信的请求得到 `403`。处理函数自身不再做准入检查。
 
 | 路由 | 方法 | 用途 |
 |---|---|---|
@@ -286,13 +286,13 @@ curl -s http://127.0.0.1:3080/unlimited-retry/stats | head -c 400
 | 依赖 | 要求 |
 |---|---|
 | Node.js | **>= 20** |
-| DSH | **^0.3.0-rc.1**（`package.json` 的 `engines.dsh`，由宿主的兼容性预检强制执行）。已在 0.3.0-rc.4 上验证 |
+| DSH | **^0.4.0-rc.1**（`package.json` 的 `engines.dsh`，由宿主的兼容性预检强制执行）。已在 0.4.0-rc.1 上验证 |
 | 带 `dsh-agent-loop`、`dsh-llm-retry` 与 `dsh-session-projection` | 是（重试监听器挂在那条事件上，链读取走该投影） |
-| 更早的 DSH | 本 fork 只声明 DSH 0.3 预发布；上游 3.x 仍可用于 0.2.0–0.2.2 |
+| 更早的 DSH | **不支持——本 fork 要求 DSH >= 0.4。** 本 fork 的 5.0.0 版本面向 DSH 0.3；上游 3.x 仍可用于 0.2.0–0.2.2 |
 
-Harness 0.3 的 session projection 注册表异步交付保留句柄。插件先等句柄到位，再决定能否写重试事件，然后通过 `handle.stateOf(session)` 读取；已弃用的 `ctx.sessionProjections.stateOf(session, key)` 完全不再调用。
+Harness 的 session projection 注册表异步交付保留句柄。插件先等句柄到位，再决定能否写重试事件，然后通过 `handle.stateOf(session)` 读取；已弃用的 `ctx.sessionProjections.stateOf(session, key)` 完全不再调用。
 
-本 fork 把 `engines.dsh` 收窄为 `^0.3.0-rc.1`，以匹配它所维护的 DSH 0.3 API 范围。宿主的预检使用 `includePrerelease: true` 匹配，因此这个预发布下界可放行 `0.3.0-rc.1` 及之后的 0.3 预发布版本（包括已在本机验证的 `0.3.0-rc.4`）；写成 `>=0.3.0` 会把它们都排除。
+本 fork 把 `engines.dsh` 收窄为 `^0.4.0-rc.1`，以匹配它所维护的 DSH 0.4 API 范围。宿主的预检使用 `includePrerelease: true` 匹配，因此这个预发布下界可放行 `0.4.0-rc.1` 及之后的 0.4 预发布版本（包括已在本机验证的 `0.4.0-rc.1`）；写成 `>=0.4.0` 会把预发布版本排除。
 - 有 `AbortSignal.any` 就用它，没有则用 controller 方案等价实现。
 - 旧 `config` 仍可挂载：`terminalCodes`、`excludeCodes`、`retryCodes`、`retryAllCodes`、`classifyTransientFailures` 会被忽略，并打印一条点名已移除键的警告。
 - `recordSessionEvents: true` 需要已注册的 `sessionProjections` 服务；没有它时重试照常生效，但重试事件会被跳过而不是靠猜写进日志。
@@ -308,7 +308,7 @@ Harness 0.3 的 session projection 注册表异步交付保留句柄。插件先
 
 这里的重试**只重发模型请求**，从不重跑工具。
 
-这是结构决定的，不是承诺：`agent/request-error` 在 `dsh-agent-loop` 里只有一处触发点 —— 助手**流**以 `kind === "error"` 或 `"aborted"` 结束时 —— 而循环里的工具执行发生在消息产出之后。工具抛错不会变成 `request-error`，它会变成 `tool/result` 的失败，并由循环抛出。
+这是结构决定的，不是承诺：DSH 0.4 的 `agent/request-finish` 在 `dsh-agent-loop` 里只有一处触发点 —— 每次模型请求尝试结束后都会派发 —— 而本插件只在结束 `reason` 为 `kind === "error"` 或 `"aborted"` 时行动。循环里的工具执行发生在消息产出之后，工具抛错不会变成这里的请求失败，它会变成 `tool/result` 的失败，并由循环抛出。
 
 这一点是对真实会话验证的，不是靠读代码推断：本机会话库里 41 条重试记录，**41 条前一条事件都是 `assistant/attempt`**（失败的流结算），没有一条前面是 `tool/result`。
 

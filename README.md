@@ -6,7 +6,7 @@
 [![npm](https://img.shields.io/npm/v/dsh-unlimited-retry.svg)](https://www.npmjs.com/package/dsh-unlimited-retry)
 [![license](https://img.shields.io/github/license/xalor888/dsh-unlimited-retry.svg)](LICENSE)
 [![node](https://img.shields.io/node/v/dsh-unlimited-retry.svg)](package.json)
-[![dsh](https://img.shields.io/badge/dsh-%5E0.3.0--rc.1-8a2be2.svg)](#compatibility)
+[![dsh](https://img.shields.io/badge/dsh-%5E0.4.0--rc.1-8a2be2.svg)](#compatibility)
 
 Unbounded model-request retry for the DeepSeek Harness agent loop, with a live
 Settings panel.
@@ -76,10 +76,11 @@ delegates, so the step fails, the turn closes with an error, and the run ends.
 `mode: "always"` retries every failure on one provider route under its own delay
 ceiling, but it is still per provider and holds no turn-wide budget.
 
-This plugin adds a layer *behind* all of them. `agent/request-error` is a
-waterfall event and Cordis runs listeners outermost-first, so the
-**last-registered listener is the deepest**: every other recovery gets the first
-word, and only a failure that nobody recovered reaches this plugin.
+This plugin adds a layer *behind* all of them. `agent/request-finish` (DSH 0.4's
+renamed and widened `agent/request-error`) is a waterfall event and Cordis runs
+listeners outermost-first, so the **last-registered listener is the deepest**:
+every other recovery gets the first word, and only a failure that nobody
+recovered reaches this plugin.
 
 ## The retry ladder
 
@@ -110,7 +111,7 @@ the shipped contracts, not assumed:
 | DSH Web UI | ✅ | `dsh.client` panel |
 | Official desktop client (Electron) | ✅ | Desktop profile = Web template, same Web UI |
 | **`ABORTED` (you cancelled)** | ❌ never retried, by design | A cancellation is not a fault |
-| A request the adapter never admitted | ❌ never reaches the event | No `agent/request-error` is produced |
+| A request the adapter never admitted | ❌ never reaches the event | No failed `agent/request-finish` is produced |
 | A failure before the loop has a turn | ❌ never reaches the event | Same |
 
 ## Features
@@ -172,7 +173,7 @@ next time the session is opened.
 - 📈 **Breakdown**: retries per failure code and per provider, plus the failures declined
 - 🕒 **Recent retries**: attempt, code, provider, delay, and when, with relative times
 - ⚙️ **Policy editor**: switches and numbers write straight back to the profile patch layer through the Harness `configEditor`, surviving a restart and hot-reloading the host half
-- 🗂️ **Also on the Plugins page**: on DSH 0.2.3 the host declares its own settings page, so the same panel is offered on this bundle's row in Plugins without a second copy
+- 🗂️ **Also on the Plugins page**: the host declares its own settings page, so the same panel is offered on this bundle's row in Plugins without a second copy
 - 🧹 **Reset counters**: behind an explicit confirmation
 - 🎨 **Theme-driven**: only `--dsw-alias-*` tokens, so light/dark and future rethemes follow automatically
 - ♿ **Accessible**: switches are real `role="switch"` controls with `aria-checked`; no DOM outside the component tree
@@ -329,8 +330,8 @@ The plugin also exports a `Config` schema, so its fields appear in
 
 ## HTTP endpoints
 
-The host half adds three routes. Each declares `auth: "required"`; DSH 0.2.3's
-WebServer admits it through `webserver/authorize` before the handler runs, so an
+The host half adds three routes. Each declares `auth: "required"`; the WebServer
+admits it through `webserver/authorize` before the handler runs, so an
 unauthenticated browser request gets `401` and an untrusted origin gets `403`.
 The handler performs no admission check of its own.
 
@@ -376,20 +377,20 @@ curl -s http://127.0.0.1:3080/unlimited-retry/stats | head -c 400
 | Requirement | Value |
 |---|---|
 | Node.js | **>= 20** |
-| DSH | **^0.3.0-rc.1** (`engines.dsh`, enforced by the host's compatibility preflight). Verified against 0.3.0-rc.4 |
+| DSH | **^0.4.0-rc.1** (`engines.dsh`, enforced by the host's compatibility preflight). Verified against 0.4.0-rc.1 |
 | Ships `dsh-agent-loop`, `dsh-llm-retry` and `dsh-session-projection` | Yes — the retry listener hangs off that event, and the chain reader is that projection |
-| Older DSH | This fork targets DSH 0.3 prereleases; upstream 3.x remains available for 0.2.0–0.2.2 |
+| Older DSH | **Not supported — this fork requires DSH >= 0.4.** Version 5.0.0 of this fork remains for DSH 0.3; upstream 3.x remains available for 0.2.0–0.2.2 |
 
-The Harness 0.3 session-projection registry delivers a retention handle
+The Harness session-projection registry delivers a retention handle
 asynchronously. The plugin awaits that handle before deciding whether a retry
 event may be written, then reads `handle.stateOf(session)`. The deprecated
 `ctx.sessionProjections.stateOf(session, key)` is never called.
 
-This local fork narrows `engines.dsh` to `^0.3.0-rc.1` to match the DSH 0.3 API
+This local fork narrows `engines.dsh` to `^0.4.0-rc.1` to match the DSH 0.4 API
 surface it is maintained against. The host matches with `includePrerelease:
-true`, so the prerelease lower bound admits `0.3.0-rc.1` and later 0.3
-prereleases, including the verified `0.3.0-rc.4`; a plain `>=0.3.0` would
-exclude every prerelease build.
+true`, so the prerelease lower bound admits `0.4.0-rc.1` and later 0.4
+prereleases, including the verified `0.4.0-rc.1`; a plain `>=0.4.0` would
+exclude prerelease builds.
 - `AbortSignal.any` is used when present; a controller-based fallback covers runtimes without it.
 - An old `config` still mounts: `terminalCodes`, `excludeCodes`, `retryCodes`, `retryAllCodes` and `classifyTransientFailures` are ignored with a one-line warning naming the removed key.
 - `recordSessionEvents: true` needs a registered `sessionProjections` service. Without one the retries still apply, but the durable events are skipped rather than guessed.
@@ -413,11 +414,12 @@ config route rejects them as unknown keys.
 
 A retry here **re-issues the model request only.** It never re-runs a tool.
 
-That is structural, not a promise: `agent/request-error` is emitted by
-`dsh-agent-loop` at exactly one place — when the assistant **stream** finished
-with `kind === "error"` or `"aborted"` — and the loop's tool execution happens
-after a message has been produced. A tool that throws never becomes a
-`request-error`; it becomes a `tool/result` error and is thrown by the loop.
+That is structural, not a promise: in DSH 0.4 `agent/request-finish` is
+dispatched by `dsh-agent-loop` at exactly one place — after every model-request
+attempt — and this plugin acts only when the finish `reason` is
+`kind === "error"` or `"aborted"`. The loop's tool execution happens after a
+message has been produced, so a tool that throws never becomes a request
+failure here; it becomes a `tool/result` error and is thrown by the loop.
 
 Verified against real transcripts rather than by reading code: across 41 recorded
 retries in the local session store, **41 were preceded by `assistant/attempt`** —
