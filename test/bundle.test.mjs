@@ -96,7 +96,7 @@ test("display metadata describes the capability in both shipped locales", async 
 test("the icon is a real SVG within the size budget", async () => {
   const svg = await read("icon.svg");
   assert.match(svg, /^<svg[\s>]/);
-  assert.match(svg, /viewBox="0 0 64 64"/);
+  assert.match(svg, /viewBox="0 0 36 36"/);
   assert.match(svg, /<\/svg>\s*$/);
   const info = await stat(join(root, "icon.svg"));
   assert.ok(info.size < 256 * 1024, "icons must stay under 256 KiB");
@@ -143,25 +143,36 @@ test("a LICENSE file ships with the package", async () => {
 //
 // A broken badge is invisible in review and obvious to every visitor: the wrong
 // shields.io endpoint renders a red "404 badge not found" rather than failing
-// anything. The `dependency-version` endpoint was used for a while to show
-// `engines.node`, which it cannot do — it queries a dependency version.
+// anything. This fork is distributed from GitHub and does not publish to npm,
+// so its badges point at the fork's CI, license, and DSH range only.
 // ---------------------------------------------------------------------------
 
-test("every README badge points at an endpoint that answers for this package", async () => {
+test("every README badge points at an endpoint that answers for this fork", async () => {
   for (const file of ["README.md", "README.zh.md"]) {
     const text = await read(file);
     const badges = [...text.matchAll(/https:\/\/img\.shields\.io(\/[^)\s]*)/g)].map((match) => match[1]);
-    assert.ok(badges.length >= 3, `${file} should carry the headline badges`);
+    assert.ok(badges.length >= 2, `${file} should carry the license and DSH badges`);
 
     for (const path of badges) {
-      // `dependency-version` is for a dependency's version, not engines.
-      assert.doesNotMatch(path, /dependency-version/, `${file}: use /node/v/ for the engine range`);
+      assert.doesNotMatch(path, /dependency-version/, `${file}: badge endpoint must describe this package`);
     }
 
-    // The engine badge has exactly one correct endpoint.
-    assert.match(text, /img\.shields\.io\/node\/v\/dsh-unlimited-retry\.svg/, `${file}: engine badge`);
-    assert.match(text, /img\.shields\.io\/npm\/v\/dsh-unlimited-retry\.svg/, `${file}: version badge`);
-    assert.match(text, /img\.shields\.io\/github\/license\/xalor888\/dsh-unlimited-retry\.svg/, `${file}: license badge`);
+    assert.match(
+      text,
+      /github\.com\/python-rust\/dsh-unlimited-retry\/actions\/workflows\/ci\.yml\/badge\.svg/,
+      `${file}: CI badge`,
+    );
+    assert.match(
+      text,
+      /img\.shields\.io\/github\/license\/python-rust\/dsh-unlimited-retry\.svg/,
+      `${file}: license badge`,
+    );
+    assert.match(text, /img\.shields\.io\/badge\/dsh-/, `${file}: DSH range badge`);
+    assert.doesNotMatch(
+      text,
+      /img\.shields\.io\/npm\/v\/dsh-unlimited-retry\.svg/,
+      `${file}: this fork does not publish to npm`,
+    );
   }
 });
 

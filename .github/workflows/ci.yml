@@ -122,7 +122,7 @@ jobs:
           const { dirname, join } = require('node:path');
           const root = dirname(req.resolve('dsh-unlimited-retry/package.json'));
           const patch = readFileSync(join(root, 'cordis.patch.yml'), 'utf8');
-          for (const key of ['autoRetry','maxAttempts','maxDelayMs','excludeCodes']) {
+          for (const key of ['autoRetry','maxAttempts','maxDelayMs','maxRetriesPerTurn']) {
             if (!patch.includes(key)) throw new Error('patch is missing ' + key);
           }
           // The client bundle and icon must resolve through the declared exports,
@@ -152,8 +152,16 @@ jobs:
           };
           plugin.apply(ctx, { initialDelayMs: 1, maxDelayMs: 2 });
           const agent = { session: { id: 'ci', append(){} } };
-          const fire = (code) => listeners['agent/request-error'](
-            { agent, turn: 1, step: 1, provider: 'p', failure: { message: 'x', code }, signal: new AbortController().signal },
+          const fire = (code) => listeners['agent/request-finish'](
+            {
+              agent,
+              turn: 1,
+              step: 1,
+              attemptId: 1,
+              config: { provider: 'p', model: 'm' },
+              reason: { kind: code === 'ABORTED' ? 'aborted' : 'error', failure: { message: 'x', code } },
+              signal: new AbortController().signal,
+            },
             async () => undefined,
           );
           const retried = await fire('TRANSPORT');

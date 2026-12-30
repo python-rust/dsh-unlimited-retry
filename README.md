@@ -2,10 +2,8 @@
 
 **English** · [简体中文](README.zh.md)
 
-[![CI](https://github.com/xalor888/dsh-unlimited-retry/actions/workflows/ci.yml/badge.svg)](https://github.com/xalor888/dsh-unlimited-retry/actions/workflows/ci.yml)
-[![npm](https://img.shields.io/npm/v/dsh-unlimited-retry.svg)](https://www.npmjs.com/package/dsh-unlimited-retry)
-[![license](https://img.shields.io/github/license/xalor888/dsh-unlimited-retry.svg)](LICENSE)
-[![node](https://img.shields.io/node/v/dsh-unlimited-retry.svg)](package.json)
+[![CI](https://github.com/python-rust/dsh-unlimited-retry/actions/workflows/ci.yml/badge.svg)](https://github.com/python-rust/dsh-unlimited-retry/actions/workflows/ci.yml)
+[![license](https://img.shields.io/github/license/python-rust/dsh-unlimited-retry.svg)](LICENSE)
 [![dsh](https://img.shields.io/badge/dsh-%5E0.4.0--rc.1-8a2be2.svg)](#compatibility)
 
 Unbounded model-request retry for the DeepSeek Harness agent loop, with a live
@@ -18,19 +16,25 @@ delay ceiling — until it succeeds or you stop it.
 Standard DSH bundle plugin, one-command install. **The same package supports both
 the DSH Web UI and the official desktop client (Electron).**
 
+This repository is the DSH 0.4 maintenance fork of
+[`xalor888/dsh-unlimited-retry`](https://github.com/xalor888/dsh-unlimited-retry).
+The npm package `dsh-unlimited-retry` belongs to the upstream project and is not
+this fork; install this fork from GitHub. It ships its built `index.js` and
+`client.js`, so installation needs no build step and no install-script approval.
+
 ![The Settings panel: live retry counters, the effective retry ladder, and the policy editor](assets/screenshot-1.png)
 
 <sub>Figures above are sample data. The layout, copy, and controls are the plugin's own.</sub>
 
 ## Where to install it
 
-This repository maintains one product line (`main`). The same package supports
-both surfaces.
+This repository maintains one DSH 0.4 product line. The same package supports both
+surfaces.
 
 | Surface | Install |
 |---|---|
-| **DSH Web UI** | Open the **Plugins** page, click **Add plugin**, and enter `dsh-unlimited-retry` — or run `dsh plugin --profile web add dsh-unlimited-retry` in a terminal |
-| **Official desktop client (Electron)** | Open the **Plugins** page, click **Add plugin**, and enter `dsh-unlimited-retry` |
+| **DSH Web UI** | Open the **Plugins** page, click **Add plugin**, and enter `github:python-rust/dsh-unlimited-retry` — or run `dsh plugin --profile <profile> add github:python-rust/dsh-unlimited-retry` in a terminal |
+| **Official desktop client (Electron)** | Open the **Plugins** page, click **Add plugin**, and enter `github:python-rust/dsh-unlimited-retry` |
 
 ### Installing from the UI
 
@@ -38,12 +42,12 @@ Both surfaces ship the plugin manager, so the shortest path is the same:
 
 1. Open **Plugins** in the app.
 2. Click **Add plugin**.
-3. Enter `dsh-unlimited-retry` (or `dsh-unlimited-retry@<version>` to pin one).
+3. Enter `github:python-rust/dsh-unlimited-retry` (append `#<commit>` to pin a revision).
 4. Confirm, then reopen the app or reload the page if the Settings page does not
    appear immediately.
 
 The dialog accepts npm packages, Git repositories, and local directories, so the
-same box also takes `github:xalor888/dsh-unlimited-retry` or a `link:` path.
+same box also takes a `link:` path.
 
 ### Why the desktop must not use `dsh plugin --profile desktop`
 
@@ -242,31 +246,27 @@ no jitter at all.
 
 ## Install
 
-### From npm (recommended)
+### From this repository (GitHub)
 
 ```bash
-# Web UI
-dsh plugin --profile web add dsh-unlimited-retry
+dsh plugin --profile <profile> add github:python-rust/dsh-unlimited-retry
 ```
 
 For the official desktop client, use the in-app **Plugins → Add plugin** dialog
 instead — see [Where to install it](#where-to-install-it). The CLI refuses
 `--profile desktop` by design.
 
-### From this repository
+> ⚠️ Do not install the plain npm name `dsh-unlimited-retry` if you want this
+> fork: that npm package is maintained separately upstream. Both installs use the
+> same package name, so keep only one of them installed.
 
-```bash
-dsh plugin --profile web add github:xalor888/dsh-unlimited-retry
-```
-
-> ⚠️ The npm name and the `github:` spec are the same package name — **don't mix
-> them**; installing both leaves conflicting entries. If you installed via
-> `github:`, run `dsh plugin --profile web remove dsh-unlimited-retry` first.
+Git installs are source snapshots and do not update themselves; reinstall the
+same spec to upgrade, or pin a revision with `#<commit>`.
 
 ### Local development
 
 ```bash
-dsh plugin --profile web add link:/absolute/path/to/dsh-unlimited-retry
+dsh plugin --profile <profile> add link:/absolute/path/to/dsh-unlimited-retry
 ```
 
 Then open **Settings → Retry**.
@@ -537,10 +537,9 @@ If you relied on 2.x's behaviour, set `retryAllCodes: true`. The panel's
 
 ## Releasing
 
-Publishing is tag-driven; nothing publishes from a branch, and no npm credential
-is stored anywhere. The workflow authenticates with **trusted publishing**: npm
-verifies a short-lived OIDC token that GitHub issues to this job, matched against
-the repository and workflow file registered on the package.
+Releases are tag-driven; nothing publishes from a branch. This fork does not
+publish to npm — the `dsh-unlimited-retry` npm name belongs to the upstream
+project.
 
 ```bash
 # 1. bump the version in package.json (and PLUGIN_VERSION in index.js)
@@ -549,11 +548,9 @@ npm version patch --no-git-tag-version   # or minor / major
 git tag v2.1.3 && git push origin v2.1.3
 ```
 
-The `Release` workflow then refuses a tag that disagrees with `package.json`, tests
-the tree, packs, publishes with npm provenance, creates the GitHub release with the
-tarball attached, and finally re-installs the published version from the registry
-to prove that copy mounts. It needs no secret: only `id-token: write`, which the
-workflow already declares.
+The `Release` workflow then refuses a tag that disagrees with `package.json`, runs
+the tests, packs the tarball, and creates the GitHub release with the tarball
+attached. It needs only the workflow's `contents: write` permission.
 
 `CI` runs the suite on Node 20, 22 and 24, then packs the tarball, asserts the
 published file set has not drifted, installs it into a clean project, and mounts

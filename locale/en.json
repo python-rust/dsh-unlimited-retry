@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Unlimited Retry",
+    "title": "Unlimited retry",
     "description": "Retries any model request failure that no other recovery layer handled, with bounded backoff and a live Settings panel."
   }
 }

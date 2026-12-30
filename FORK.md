@@ -1,6 +1,6 @@
 # Local fork
 
-Cloned from https://github.com/xalor888/dsh-unlimited-retry (v4.0.1) and maintained here for DSH 0.4.
+Cloned from https://github.com/xalor888/dsh-unlimited-retry (v4.0.1) and maintained here for DSH 0.4. Public fork: https://github.com/python-rust/dsh-unlimited-retry.
 
 **Only DSH >= 0.4 is supported.** DSH 0.3 and earlier are out of scope for this fork from 5.1.0 on.
 

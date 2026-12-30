@@ -2,10 +2,8 @@
 
 [English](README.md) · **简体中文**
 
-[![CI](https://github.com/xalor888/dsh-unlimited-retry/actions/workflows/ci.yml/badge.svg)](https://github.com/xalor888/dsh-unlimited-retry/actions/workflows/ci.yml)
-[![npm](https://img.shields.io/npm/v/dsh-unlimited-retry.svg)](https://www.npmjs.com/package/dsh-unlimited-retry)
-[![license](https://img.shields.io/github/license/xalor888/dsh-unlimited-retry.svg)](LICENSE)
-[![node](https://img.shields.io/node/v/dsh-unlimited-retry.svg)](package.json)
+[![CI](https://github.com/python-rust/dsh-unlimited-retry/actions/workflows/ci.yml/badge.svg)](https://github.com/python-rust/dsh-unlimited-retry/actions/workflows/ci.yml)
+[![license](https://img.shields.io/github/license/python-rust/dsh-unlimited-retry.svg)](LICENSE)
 [![dsh](https://img.shields.io/badge/dsh-%5E0.4.0--rc.1-8a2be2.svg)](#兼容性)
 
 DeepSeek Harness（DSH）的**无限模型请求重试**插件，附带一个实时设置面板。
@@ -14,18 +12,20 @@ DeepSeek Harness（DSH）的**无限模型请求重试**插件，附带一个实
 
 标准 DSH bundle 插件，`dsh plugin` 一键安装。**同一个包同时支持 DSH Web 与官方桌面客户端**（Electron）。
 
+本仓库是 [`xalor888/dsh-unlimited-retry`](https://github.com/xalor888/dsh-unlimited-retry) 的 DSH 0.4 维护分支。npm 包 `dsh-unlimited-retry` 属于上游项目，不是本分支；请从 GitHub 安装本分支。仓库已提交构建好的 `index.js` 与 `client.js`，安装不需要构建步骤，也不要求批准安装脚本。
+
 ![设置面板：实时重试计数、实际重试阶梯、策略编辑器](assets/screenshot-1.png)
 
 <sub>图中数字为样例数据；布局、文案与控件均为插件本身。</sub>
 
 ## 装在哪里
 
-本仓库只维护一条产品线（`main`），同一个包同时支持两种界面。
+本仓库只维护一条 DSH 0.4 产品线，同一个包同时支持两种界面。
 
 | 你要装在哪 | 安装方式 |
 |---|---|
-| **DSH Web 界面** | 打开**插件**页面 → 点「**添加插件**」→ 填 `dsh-unlimited-retry`；或在终端执行 `dsh plugin --profile web add dsh-unlimited-retry` |
-| **官方桌面客户端（Electron）** | 打开**插件**页面 → 点「**添加插件**」→ 填 `dsh-unlimited-retry` |
+| **DSH Web 界面** | 打开**插件**页面 → 点「**添加插件**」→ 填 `github:python-rust/dsh-unlimited-retry`；或在终端执行 `dsh plugin --profile <profile> add github:python-rust/dsh-unlimited-retry` |
+| **官方桌面客户端（Electron）** | 打开**插件**页面 → 点「**添加插件**」→ 填 `github:python-rust/dsh-unlimited-retry` |
 
 ### 从界面安装
 
@@ -33,11 +33,11 @@ DeepSeek Harness（DSH）的**无限模型请求重试**插件，附带一个实
 
 1. 在应用里打开**插件**页面。
 2. 点「**添加插件**」。
-3. 填 `dsh-unlimited-retry`（要固定版本就写 `dsh-unlimited-retry@<版本>`）。
+3. 填 `github:python-rust/dsh-unlimited-retry`（要固定提交就在后面加 `#<commit>`）。
 4. 确认；如果设置里没立刻出现这一页，重开应用或刷新页面。
 
 那个输入框接受 npm 包、Git 仓库和本地目录，所以也能填
-`github:xalor888/dsh-unlimited-retry` 或 `link:` 路径。
+`link:` 路径。
 
 ### 桌面端为什么不能用 `dsh plugin --profile desktop`
 
@@ -177,28 +177,23 @@ markerFile: null
 
 ## 安装
 
-### 从 npm（推荐）
+### 从本仓库（GitHub）
 
 ```bash
-# Web 界面
-dsh plugin --profile web add dsh-unlimited-retry
+dsh plugin --profile <profile> add github:python-rust/dsh-unlimited-retry
 ```
 
 官方桌面客户端请用应用内的「**插件 → 添加插件**」——
 见 [装在哪里](#装在哪里)。命令行按设计拒绝 `--profile desktop`。
 
-### 从本仓库
+> ⚠️ 如果要用本分支，不要安装 npm 上的 `dsh-unlimited-retry`：那个 npm 包由上游单独维护。两者使用同一个包名，只保留其中一个。
 
-```bash
-dsh plugin --profile web add github:xalor888/dsh-unlimited-retry
-```
-
-> ⚠️ npm 名与 `github:` 是同一个包名，**别混装**，先后安装会并存冲突。已是 `github:` 装的，要换 npm 名请先 `dsh plugin --profile web remove dsh-unlimited-retry`。
+Git 安装是源码快照，不会自动更新；需要升级时重新安装同一地址，或附加 `#<commit>` 固定提交。
 
 ### 本地开发
 
 ```bash
-dsh plugin --profile web add link:/绝对路径/dsh-unlimited-retry
+dsh plugin --profile <profile> add link:/绝对路径/dsh-unlimited-retry
 ```
 
 装好后打开 **设置 → 重试**。
@@ -378,9 +373,8 @@ disabled`。0.2.3 用 WebServer 统一准入替换了旧的 `connection.requestR
 
 ## 发布流程
 
-发布由 tag 驱动，任何分支都不会触发发布，且**不保存任何 npm 凭证**。工作流使用
-**trusted publishing**：npm 校验 GitHub 为本任务签发的短期 OIDC token，并与登记在包上的
-仓库与工作流文件比对。
+发布由 tag 驱动，任何分支都不会触发发布。本分支不发布到 npm ——
+`dsh-unlimited-retry` 这个 npm 名属于上游项目。
 
 ```bash
 # 1. 改 package.json 的版本号（以及 index.js 里的 PLUGIN_VERSION）
@@ -390,9 +384,7 @@ git tag v2.1.3 && git push origin v2.1.3
 ```
 
 `Release` 工作流会：拒绝与 `package.json` 不一致的 tag → 跑测试 → 打包 →
-带 npm provenance 发布 → 创建 GitHub Release 并附上 tarball → 最后从 registry
-重新安装已发布版本，证明那一份也能正常挂载。它**不需要任何 secret**，只要
-`id-token: write`，工作流里已声明。
+创建 GitHub Release 并附上 tarball。它只需要工作流的 `contents: write` 权限。
 
 `CI` 在 Node 20 / 22 / 24 上跑测试套件，然后打包、断言发布文件清单没有漂移、
 装进一个干净工程，并挂载安装后的宿主端——包括「取消永不重试」这条规则。

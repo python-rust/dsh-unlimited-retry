@@ -13,13 +13,13 @@
   ],
   "license": "MIT",
   "author": "xalor888 <xalor888@users.noreply.github.com>",
-  "homepage": "https://github.com/xalor888/dsh-unlimited-retry#readme",
+  "homepage": "https://github.com/python-rust/dsh-unlimited-retry#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/xalor888/dsh-unlimited-retry.git"
+    "url": "git+https://github.com/python-rust/dsh-unlimited-retry.git"
   },
   "bugs": {
-    "url": "https://github.com/xalor888/dsh-unlimited-retry/issues"
+    "url": "https://github.com/python-rust/dsh-unlimited-retry/issues"
   },
   "icon": "./icon.svg",
   "type": "module",
